@@ -26,11 +26,198 @@ export const ORB = 1;
 export const LEAF = 2;
 export const WISP = 3;
 export const RING = 4;
+export const BLOSSOM = 5;
+export const BAUBLE = 6; // v_style.x is 4 * design (0 to 4) + swing
+export const STAR = 7;
 
 const POINT_FRAG = `
-precision mediump float;
+precision highp float;
+uniform float u_time;
+uniform float u_heat; // how white leaves and blossoms burn at the centre
 varying vec4 v_color;
 varying vec2 v_style;
+
+float ball(float y, float at, float size) {
+  float t = y - at;
+  return sqrt(max(0.0, size * size - t * t));
+}
+// Half-width of an ornament at height y (down is positive), as if turned on a lathe.
+float profile(float y, float kind) {
+  float w;
+  if (kind > 0.5 && kind < 1.5) { // long teardrop
+    float t = clamp((y + 0.5) / 1.42, 0.0, 1.0);
+    w = 0.46 * pow(max(0.0, sin(3.1416 * pow(t, 0.6))), 1.2);
+    w = max(w, ball(y, 0.86, 0.05));
+  } else if (kind > 2.5 && kind < 3.5) { // stacked spindle
+    w = max(ball(y, -0.14, 0.38), ball(y, 0.4, 0.2));
+    w = max(w, max(ball(y, 0.21, 0.13), ball(y, 0.66, 0.09)));
+    w = max(w, 0.045 * step(0.6, y) * step(y, 0.86) * (0.9 - y) / 0.25);
+  } else { // round, with a turned drop below
+    w = max(ball(y, 0.0, 0.5), max(ball(y, 0.53, 0.1), ball(y, 0.67, 0.055)));
+  }
+  return w;
+}
+// What polished metal sees: dark forest, a bright band at the horizon, moonlight above.
+float room(vec3 v) {
+  float sky = smoothstep(-0.15, 0.75, -v.y);
+  float band = exp(-pow((v.y - 0.08 + 0.1 * sin(v.x * 4.0)) * 4.5, 2.0));
+  float key = pow(max(0.0, dot(v, normalize(vec3(-0.5, -0.62, 0.6)))), 14.0);
+  float fill = pow(max(0.0, dot(v, normalize(vec3(0.8, 0.25, 0.3)))), 7.0);
+  return 0.1 + sky * 0.42 + band * 0.42 + key * 1.5 + fill * 0.5;
+}
+vec4 ornament(vec2 p) {
+  // v_style.x packs the design (0 to 4) with how far it is swinging.
+  float kind = floor((v_style.x + 2.0) / 4.0);
+  float swing = v_style.x - kind * 4.0;
+  float c = cos(swing), s = sin(swing);
+  vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+
+  float w = profile(q.y, kind);
+  float slope = (profile(q.y + 0.012, kind) - profile(q.y - 0.012, kind)) / 0.024;
+  float cover = smoothstep(0.0, 0.03, w - abs(q.x)) * step(0.012, w);
+  float x = clamp(q.x / max(w, 0.001), -1.0, 1.0);
+  float turn = asin(x) + sin(u_time * 0.35 + kind * 1.7) * 0.7; // twists on its thread
+  float y = q.y;
+  float cut = 0.0;    // engraved lines, dark with age
+  float relief = 0.0; // raised beads and wire, catching light
+  float bend = 0.0;   // sideways tilt of fluted surfaces
+  float inner = 0.0;  // light showing through openwork
+
+  if (kind < 0.5) {
+    // Gadrooned ball with a lattice band between two rows of beads.
+    float belt = 1.0 - smoothstep(0.13, 0.15, abs(y));
+    vec2 g = vec2(turn * 1.6, y * 3.6);
+    vec2 cell = abs(fract(vec2(g.x + g.y, g.x - g.y)) - 0.5);
+    cut = belt * smoothstep(0.36, 0.46, max(cell.x, cell.y));
+    relief = belt * (1.0 - smoothstep(0.08, 0.2, length(cell)));
+    bend = (1.0 - belt) * sin(turn * 11.0) * 0.55;
+    vec2 bead = vec2(fract(turn * 4.0) - 0.5, (abs(y) - 0.185) * 11.0);
+    float on = 1.0 - smoothstep(0.2, 0.5, length(bead));
+    relief = max(relief, on);
+    cut = max(cut, (1.0 - on) * (1.0 - smoothstep(0.03, 0.05, abs(abs(y) - 0.185))) * 0.8);
+  } else if (kind < 1.5) {
+    // Teardrop with spiral flutes and a beaded collar.
+    bend = sin(turn * 8.0 + y * 11.0) * 0.7 * smoothstep(-0.3, -0.2, y);
+    cut = smoothstep(0.8, 1.0, -cos(turn * 8.0 + y * 11.0 + 0.6)) * 0.55 * smoothstep(-0.3, -0.2, y);
+    vec2 bead = vec2(fract(turn * 2.6) - 0.5, (y + 0.29) * 9.0);
+    relief = 1.0 - smoothstep(0.2, 0.5, length(bead));
+    cut = max(cut, (1.0 - relief) * (1.0 - smoothstep(0.04, 0.06, abs(y + 0.29))));
+  } else if (kind < 2.5) {
+    // Vintage reflector: a faceted star pressed into the front, ringed with beads.
+    float d = length(q) / 0.5;
+    float ang = atan(q.y, q.x) + 0.2;
+    float petal = abs(fract(ang * 1.9099) - 0.5) * 2.0; // twelve rays
+    float cup = 1.0 - smoothstep(0.6, 0.66, d + petal * 0.12);
+    bend = cup * (fract(ang * 1.9099) - 0.5 > 0.0 ? 0.9 : -0.9) * smoothstep(0.05, 0.2, d);
+    slope += cup * sin(d * 18.0) * 0.7;
+    cut = smoothstep(0.05, 0.0, abs(d + petal * 0.12 - 0.64)) * 0.9;
+    vec2 bead = vec2(fract(ang * 4.4563) - 0.5, (d - 0.79) * 7.5);
+    relief = max(1.0 - smoothstep(0.18, 0.46, length(bead)), 1.0 - smoothstep(0.08, 0.15, d));
+    relief *= step(q.y, 0.5);
+  } else if (kind < 3.5) {
+    // Ribbed spindle with a twisted-rope waist.
+    bend = sin(turn * 9.0) * 0.75 * smoothstep(0.05, 0.12, abs(y + 0.14));
+    float belt = 1.0 - smoothstep(0.05, 0.07, abs(y + 0.14));
+    float rope = 0.5 + 0.5 * cos(turn * 12.0 + (y + 0.14) * 45.0);
+    relief = belt * rope;
+    cut = max(belt * (1.0 - rope) * 0.7, 1.0 - smoothstep(0.01, 0.03, abs(abs(y + 0.14) - 0.085)));
+  } else {
+    // Filigree: rings of wire around small flowers, open between, lit from inside.
+    vec2 g = vec2(turn * 1.75, y * 4.2);
+    g.x += 0.5 * mod(floor(g.y), 2.0);
+    vec2 f = fract(g) - 0.5;
+    float d = length(f);
+    float flower = 0.2 + 0.09 * cos(atan(f.y, f.x) * 4.0);
+    float wire = 1.0 - smoothstep(0.04, 0.09, abs(d - 0.44));
+    wire = max(wire, 1.0 - smoothstep(0.03, 0.08, abs(d - flower)));
+    wire = max(wire, 1.0 - smoothstep(0.05, 0.1, d));
+    wire = max(wire, smoothstep(0.42, 0.47, abs(y))); // solid poles
+    relief = wire * 0.35;
+    cut = 1.0 - wire;
+    inner = cut * (1.0 - smoothstep(0.1, 0.5, length(q)));
+  }
+
+  vec3 n = normalize(vec3(x + bend * (1.0 - x * x), -slope * 0.9, sqrt(max(0.02, 1.0 - x * x))));
+  if (kind > 0.5 && kind < 1.5) n = normalize(n + vec3(0.0, -0.12, 0.0));
+
+  // Crown cap and hanging loop.
+  float ruff = 0.03 * abs(sin(q.x * 38.0));
+  float cap = (1.0 - smoothstep(0.13, 0.155, abs(q.x) + (y + 0.5) * -0.12)) * step(-0.62, y) * step(y, -0.46 + ruff);
+  float loop = 1.0 - smoothstep(0.018, 0.035, abs(length(q - vec2(0.0, -0.68)) - 0.06));
+  if (cap > cover * 0.5 || (cap > 0.0 && y < -0.44)) {
+    n = normalize(vec3(q.x / 0.17, -0.15, 0.7));
+    cut = smoothstep(0.5, 1.0, cos(q.x * 76.0)) * 0.55;
+    cut = max(cut, 1.0 - smoothstep(0.008, 0.02, abs(y + 0.57)));
+    relief = 0.0;
+    inner = 0.0;
+  }
+  float metal = max(cover, max(cap, loop));
+
+  vec3 v = reflect(vec3(0.0, 0.0, -1.0), n);
+  float light = room(v) * (1.0 - cut * 0.8) + relief * (0.25 + 0.5 * max(0.0, dot(n, normalize(vec3(-0.5, -0.6, 0.6)))));
+  // Metal keeps its hue: shadows go deep, only the brightest glints turn white.
+  vec3 tint = v_color.rgb;
+  vec3 col = tint * mix(tint, vec3(1.0), 0.6) * light * 1.3;
+  col += vec3(1.0, 0.96, 0.86) * smoothstep(1.0, 1.9, light) * 0.6;
+  // The colored lights around it show up as small reflections.
+  col += vec3(0.8, 0.12, 0.1) * exp(-dot(v.xy - vec2(0.72, 0.3), v.xy - vec2(0.72, 0.3)) * 26.0) * 0.5;
+  col += vec3(0.1, 0.3, 0.75) * exp(-dot(v.xy - vec2(-0.7, 0.42), v.xy - vec2(-0.7, 0.42)) * 26.0) * 0.5;
+  col += mix(tint, vec3(1.0, 0.7, 0.4), 0.4) * inner * 0.6;
+  float a = metal * v_color.a;
+  return vec4(min(col, 1.0) * a, a);
+}
+
+// Tree topper: a folded metal star on a slim socket that fades into the branch.
+vec4 topper(vec2 p) {
+  float c = cos(v_style.x), s = sin(v_style.x);
+  vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  vec3 tint = v_color.rgb;
+  vec3 metal = tint * mix(tint, vec3(1.0), 0.6) * 1.25;
+
+  // Socket: narrow, barely flared, tucked up behind the star.
+  float t = clamp((q.y + 0.12) / 0.62, 0.0, 1.0);
+  float w = 0.04 + 0.05 * t * t + 0.022 * exp(-pow((t - 0.5) * 16.0, 2.0));
+  float x = clamp(q.x / w, -1.0, 1.0);
+  float a = smoothstep(0.0, 0.02, w - abs(q.x)) * step(-0.12, q.y) * (1.0 - smoothstep(0.62, 1.0, t));
+  float flute = sin(asin(x) * 6.0) * 0.4 * smoothstep(0.56, 0.62, t);
+  vec3 n = normalize(vec3(x + flute * (1.0 - x * x), -0.1, sqrt(max(0.03, 1.0 - x * x))));
+  float light = room(reflect(vec3(0.0, 0.0, -1.0), n));
+  light *= 0.45 + 0.4 * t; // shaded beneath the star
+  vec3 col = metal * light;
+
+  // Star: ten flat facets, each reflecting its own part of the forest.
+  vec2 e = q - vec2(0.0, -0.24);
+  float d = length(e);
+  float around = atan(e.x, -e.y);
+  float ang = mod(around + 0.6283, 1.2566) - 0.6283;
+  float axis = around - ang;
+  vec2 f = vec2(abs(sin(ang)), cos(ang)) * d;
+  vec2 tip = vec2(0.0, 0.6), notch = vec2(0.5878, 0.809) * 0.235;
+  vec2 side = notch - tip;
+  float inside = -(side.x * (f.y - tip.y) - side.y * (f.x - tip.x)) / length(side);
+  float star = smoothstep(0.0, 0.018, inside);
+  vec2 along = vec2(sin(axis), -cos(axis));
+  vec2 across = vec2(cos(axis), sin(axis)) * (ang > 0.0 ? 1.0 : -1.0);
+  // A slow turn makes the facets catch the light one after another.
+  float yaw = sin(u_time * 0.3) * 0.22;
+  vec3 m = normalize(vec3(across * 0.56 + along * 0.22 + vec2(yaw, 0.0), 0.8));
+  // An engraved line sets a raised border apart from the facets.
+  float border = 1.0 - smoothstep(0.03, 0.036, inside);
+  m = normalize(mix(m, vec3(across * 0.2 - along * 0.1, 1.0), border));
+  float shine = room(reflect(vec3(0.0, 0.0, -1.0), m)) + 0.1;
+  shine *= 0.9 - 0.35 * e.y; // brighter toward the sky
+  shine *= 1.0 - 0.6 * smoothstep(0.012, 0.0, abs(inside - 0.036));
+  shine += 0.35 * smoothstep(0.009, 0.0, f.x) * (1.0 - border); // folded ridge
+  vec3 face = metal * shine + vec3(1.0, 0.97, 0.9) * smoothstep(1.0, 1.8, shine) * 0.5;
+  face += vec3(1.0, 0.8, 0.52) * exp(-d * d * 34.0) * 0.4; // a small warm lamp at its heart
+  col = mix(col, face, star);
+  a = max(a, star);
+
+  // A soft glow that adds light without covering anything.
+  vec3 glow = vec3(1.0, 0.82, 0.56) * max(0.0, exp(-d * d * 6.0) - 0.05) * 0.26 * smoothstep(1.0, 0.75, length(p));
+  return vec4((min(col, 1.0) * a + glow * (1.0 - a)) * v_color.a, a * v_color.a);
+}
+
 void main() {
   vec2 p = (gl_PointCoord - 0.5) * 2.0;
   float d = length(p);
@@ -43,14 +230,32 @@ void main() {
   } else if (v_style.y < 1.5) {
     hot = 1.0 - smoothstep(0.1, 0.24, d);
     a = max(hot, halo * 0.4);
+    if (v_style.x < -0.5) { // colored bulb: solid color, wider glow
+      a = max(hot, halo * 0.62);
+      hot *= 0.12;
+    }
   } else if (v_style.y < 2.5) {
     float c = cos(v_style.x), s = sin(v_style.x);
     vec2 q = vec2(c * p.x + s * p.y, c * p.y - s * p.x) / 0.46;
     float w = 0.46 * (1.0 - q.x * q.x) * (1.0 - 0.35 * q.x);
     float blade = step(abs(q.x), 1.0) * smoothstep(0.0, 0.14, w - abs(q.y));
     float rib = 1.0 - 0.22 * smoothstep(0.07, 0.0, abs(q.y)) * step(q.x, 0.7);
-    hot = blade * smoothstep(0.0, 0.26, w - abs(q.y)) * rib * smoothstep(0.25, 0.9, v_color.a);
+    hot = blade * smoothstep(0.0, 0.26, w - abs(q.y)) * rib * smoothstep(0.25, 0.9, v_color.a) * u_heat;
     a = max(blade * rib, halo * 0.42);
+  } else if (v_style.y > 6.5) {
+    gl_FragColor = topper(p);
+    return;
+  } else if (v_style.y > 5.5) {
+    gl_FragColor = ornament(p);
+    return;
+  } else if (v_style.y > 4.5) {
+    // Five notched petals around a warm centre.
+    float t = atan(p.y, p.x) + v_style.x;
+    float edge = 0.27 + 0.17 * abs(cos(t * 2.5));
+    float petals = 1.0 - smoothstep(edge - 0.07, edge, d);
+    float eye = 1.0 - smoothstep(0.05, 0.11, d);
+    hot = petals * (0.25 + 0.6 * smoothstep(0.1, 0.4, d)) * (1.0 - eye) * u_heat;
+    a = max(petals * (0.8 + 0.2 * abs(cos(t * 2.5))), halo * 0.36);
   } else if (v_style.y > 3.5) {
     a = smoothstep(0.1, 0.03, abs(d - 0.84));
   } else {
@@ -85,6 +290,8 @@ uniform float u_time;
 uniform vec2 u_look;
 uniform vec3 u_tint;
 uniform vec2 u_glow;
+uniform vec3 u_sky;
+uniform vec3 u_pool;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -117,10 +324,12 @@ void main() {
   col = mix(col, vec3(0.032, 0.046, 0.078), trunks(q, 3.1, u_look.x * 2.2 + 0.4, 11.0) * 0.85);
   col = mix(col, vec3(0.010, 0.012, 0.027), trunks(q, 1.7, u_look.x * 3.2 + 0.2, 23.0) * 0.9 * smoothstep(0.22, 0.6, abs(q.x)));
 
+  col *= u_sky;
+
   // Light pooling around the foot of the tree and spilling up into the mist.
   vec2 g = (q - vec2(u_glow.x, u_glow.y)) * vec2(0.75, 1.0);
   float pool = exp(-dot(g, g) * 9.0);
-  col += mix(vec3(0.20, 0.24, 0.10), u_tint * 0.22, 0.4) * pool * (0.45 + 0.55 * mist);
+  col += mix(u_pool, u_tint * 0.22, 0.3) * pool * (0.45 + 0.55 * mist);
 
   col *= 1.0 - 0.5 * smoothstep(0.4, 1.05, length(q));
   col += (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) / 160.0; // hides banding
@@ -166,11 +375,15 @@ export function createRenderer(canvas, capacity) {
       quadAttr: gl.getAttribLocation(space, "a_quad"),
       pRes: u(points, "u_res"),
       pDpr: u(points, "u_dpr"),
+      pHeat: u(points, "u_heat"),
+      pTime: u(points, "u_time"),
       sRes: u(space, "u_res"),
       sTime: u(space, "u_time"),
       sLook: u(space, "u_look"),
       sTint: u(space, "u_tint"),
       sGlow: u(space, "u_glow"),
+      sSky: u(space, "u_sky"),
+      sPool: u(space, "u_pool"),
       buffer: gl.createBuffer(),
       quad: gl.createBuffer(),
     };
@@ -196,7 +409,7 @@ export function createRenderer(canvas, capacity) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
     },
-    draw(count, { time, lookX, lookY, tint, glowX, glowY }) {
+    draw(count, { time, lookX, lookY, tint, glowX, glowY, sky, pool, heat, solidFrom, solidTo }) {
       if (!r) return;
       gl.viewport(0, 0, canvas.width, canvas.height);
 
@@ -209,6 +422,8 @@ export function createRenderer(canvas, capacity) {
       gl.uniform1f(r.sTime, time * 0.001);
       gl.uniform2f(r.sLook, lookX, lookY);
       gl.uniform3f(r.sTint, tint[0], tint[1], tint[2]);
+      gl.uniform3fv(r.sSky, sky);
+      gl.uniform3fv(r.sPool, pool);
       gl.uniform2f(r.sGlow, (glowX - width / 2) / height, (height / 2 - glowY) / height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -218,6 +433,8 @@ export function createRenderer(canvas, capacity) {
       gl.useProgram(r.points);
       gl.uniform2f(r.pRes, width, height);
       gl.uniform1f(r.pDpr, dpr);
+      gl.uniform1f(r.pHeat, heat);
+      gl.uniform1f(r.pTime, (time * 0.001) % 3600);
       gl.bindBuffer(gl.ARRAY_BUFFER, r.buffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, count * STRIDE));
       const bytes = STRIDE * 4;
@@ -226,7 +443,14 @@ export function createRenderer(canvas, capacity) {
         gl.vertexAttribPointer(r.attrs[i], size, gl.FLOAT, false, bytes, offset);
         return offset + size * 4;
       }, 0);
-      gl.drawArrays(gl.POINTS, 0, count);
+      gl.drawArrays(gl.POINTS, 0, solidFrom);
+      if (solidTo > solidFrom) {
+        // Metal ornaments are opaque: they cover what is behind them.
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArrays(gl.POINTS, solidFrom, solidTo - solidFrom);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+      }
+      if (count > solidTo) gl.drawArrays(gl.POINTS, solidTo, count - solidTo);
     },
   };
 }

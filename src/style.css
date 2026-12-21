@@ -176,6 +176,48 @@ body.hud-hidden #hud {
   box-shadow: 0 0 10px 2px var(--mote);
 }
 
+#seasons {
+  position: absolute;
+  top: 20px;
+  right: 76px;
+  display: flex;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+  pointer-events: auto;
+}
+
+#seasons label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 200ms ease, background 300ms ease;
+}
+
+#seasons input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#seasons label:hover {
+  color: var(--fg);
+}
+
+#seasons label:has(:checked) {
+  color: var(--bg);
+  background: var(--accent);
+}
+
 #dock {
   position: absolute;
   left: 50%;
@@ -278,6 +320,7 @@ button[aria-busy="true"] {
 
 button:focus-visible,
 #boroughs label:has(:focus-visible),
+#seasons label:has(:focus-visible),
 .slider-track:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -427,7 +470,7 @@ body.hud-hidden #hud-toggle .icon-eye-off {
 
 @media (max-width: 760px) {
   #hud::before {
-    height: 232px;
+    height: 288px;
   }
   #place {
     top: 16px;
@@ -449,6 +492,19 @@ body.hud-hidden #hud-toggle .icon-eye-off {
     right: 16px;
     width: 44px;
     height: 44px;
+  }
+  #seasons {
+    top: auto;
+    left: 16px;
+    right: 16px;
+    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 134px);
+    border-radius: 24px;
+  }
+  #seasons label {
+    flex: 1;
+    height: 40px;
+    padding: 0;
+    border-radius: 20px;
   }
   #dock {
     left: 16px;
@@ -475,7 +531,7 @@ body.hud-hidden #hud-toggle .icon-eye-off {
     border-radius: 22px;
   }
   #toast {
-    bottom: 168px;
+    bottom: 216px;
     display: grid;
     grid-template-columns: auto auto;
     gap: 8px 24px;

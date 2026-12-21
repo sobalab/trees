@@ -2,6 +2,7 @@ import { fetchTrees, randomStartId } from "./data.js";
 import { boroughColor } from "./palette.js";
 import { createScene } from "./scene.js";
 import { createSlider } from "./sliders.js";
+import { isFestive, seasonFor } from "./seasons.js";
 import { startSeedLoader } from "./loader.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,9 +31,12 @@ const HOLD_MS = 260;
 const HOVER_MS = 110;
 const TAP_SLOP = 6;
 
+// Open on the season it is right now, to match the date in the corner.
+const firstSeason = seasonFor(new Date());
+
 let scene;
 try {
-  scene = createScene(canvas, { compact: isCompact(), calm });
+  scene = createScene(canvas, { compact: isCompact(), calm, season: firstSeason, december: isFestive(new Date()) });
 } catch (err) {
   console.error(err);
   loadingEl.querySelector(".loading-title").textContent = "This scene needs WebGL";
@@ -158,6 +162,13 @@ $("boroughs")
       boroughPeek = "";
       refreshLeaf();
     });
+  });
+
+$("seasons")
+  .querySelectorAll("input")
+  .forEach((input) => {
+    input.checked = input.value === firstSeason;
+    input.addEventListener("change", () => scene.setSeason(input.value));
   });
 
 reseedBtn.addEventListener("click", loadForest);

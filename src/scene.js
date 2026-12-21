@@ -2,7 +2,8 @@
 // vines, creatures, drifting dust and pollen. Everything is a particle, and everything answers the pointer.
 import { generateSkeleton, randomTreeForm } from "./skeleton.js";
 import { orbPalette, boroughHue, hslToRgb } from "./palette.js";
-import { createRenderer, STRIDE, MOTE, ORB, LEAF, WISP, RING } from "./renderer.js";
+import { SEASONS } from "./seasons.js";
+import { createRenderer, STRIDE, MOTE, ORB, LEAF, WISP, RING, BLOSSOM, BAUBLE, STAR } from "./renderer.js";
 
 const TAU = Math.PI * 2;
 const FOCAL = 1100;
@@ -14,14 +15,19 @@ const MAX_POLLEN = 900;
 const FRONT = 90; // how far behind the growth front motes are still condensing
 
 const rand = (a = 1, b = 0) => b + Math.random() * (a - b);
+const pick = (list, t) => list[Math.min(list.length - 1, Math.floor(t * list.length))];
+const BULBS = [[1, 0.24, 0.2], [1, 0.74, 0.28], [0.25, 0.9, 0.42], [0.35, 0.62, 1], [1, 0.9, 0.72]];
+const GLASS = [[1, 0.93, 0.8], [0.78, 0.86, 0.98]]; // white gold, silver
+const LEAF_KIND = { leaf: LEAF, blossom: BLOSSOM, frost: ORB };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-export function createScene(canvas, { compact, calm }) {
+export function createScene(canvas, { compact, calm, season: firstSeason, december }) {
   const N_TREE = compact ? 13000 : 26000;
   const N_GROUND = compact ? 5500 : 13000;
-  const N_EXTRA = compact ? 16000 : 30000; // vines, undergrowth, creatures, background trees
+  const N_EXTRA = compact ? 18000 : 33000; // vines, undergrowth, creatures, background trees
   const N_DUST = compact ? 110 : 240;
-  const gfx = createRenderer(canvas, N_TREE + N_GROUND + N_EXTRA + N_DUST + MAX_ORBS + MAX_POLLEN);
+  const N_WEATHER = compact ? 150 : 380;
+  const gfx = createRenderer(canvas, N_TREE + N_GROUND + N_EXTRA + N_DUST + N_WEATHER + MAX_ORBS + MAX_POLLEN);
   const out = gfx.data;
 
   let W = 1;
@@ -42,6 +48,34 @@ export function createScene(canvas, { compact, calm }) {
   let tint = hslToRgb(boroughHue(""), 0.6, 0.62);
   let tintTarget = tint.slice();
   let shocks = [];
+
+  // `season` is the destination; `S` holds the values in use, easing toward it.
+  let season = SEASONS[firstSeason];
+  const S = structuredClone(season);
+  let seasonAt = -1e9; // when the last change began
+  let boroughTint = tint.slice();
+  let named = false; // showing one borough, so its color leads
+  function aimTint(named) {
+    const k = named ? 0.35 : 0.85;
+    tintTarget = boroughTint.map((v, i) => v + (season.glow[i] - v) * k);
+  }
+  function easeSeason(dt) {
+    const k = calm ? 1 : Math.min(1, 0.022 * dt);
+    for (const key in season) {
+      const to = season[key];
+      if (typeof to === "number") S[key] += (to - S[key]) * k;
+      else if (typeof to[0] === "number") for (let i = 0; i < 3; i++) S[key][i] += (to[i] - S[key][i]) * k;
+    }
+  }
+
+  // What drifts through the air: petals, fireflies, leaves or snow. The old
+  // kind thins out before the new one arrives.
+  let weather = season.weather;
+  let weatherAmount = 0;
+  const flakes = Array.from({ length: N_WEATHER }, () => ({
+    x: Math.random(), y: Math.random(), depth: Math.random(), tone: Math.random(),
+    phase: rand(TAU), dx: 0, dy: 0, spin: rand(1, -1),
+  }));
 
   const pointer = { x: 0, y: 0, vx: 0, vy: 0, on: false, gather: 0, gathering: false };
 
@@ -208,10 +242,10 @@ export function createScene(canvas, { compact, calm }) {
 
   const pollen = Array.from({ length: MAX_POLLEN }, () => ({ life: 0 }));
   let pollenNext = 0;
-  function spawnPollen(x, y, vx, vy, color, size, life, fall, leaf = false) {
+  function spawnPollen(x, y, vx, vy, color, size, life, fall, kind = ORB) {
     const p = pollen[pollenNext];
     pollenNext = (pollenNext + 1) % MAX_POLLEN;
-    Object.assign(p, { x, y, vx, vy, color, size, life, span: life, fall, leaf, phase: rand(TAU) });
+    Object.assign(p, { x, y, vx, vy, color, size, life, span: life, fall, kind, phase: rand(TAU) });
   }
 
   // --- Signals ---------------------------------------------------------------
@@ -348,6 +382,59 @@ export function createScene(canvas, { compact, calm }) {
     });
   }
 
+  // --- December --------------------------------------------------------------
+
+  // Strings of lights wound along the limbs, ornaments under them, a star on
+  // top. Each piece remembers its skeleton point, so it follows bends.
+  let decor = [];
+  let cheer = 0; // 0 packed away, 1 fully lit
+
+  function trimTree() {
+    if (!december) return;
+    const pts = skeleton.branchPoints;
+    const maxOrd = skeleton.maxOrd;
+    const hung = [];
+    const add = (type, p, extra) =>
+      hung.push({ type, node: p.index, at: p.ord / maxOrd, phase: rand(TAU), swing: 0, vswing: 0, ...extra });
+
+    // Follow a handful of limbs from tip to trunk, stopping where strings meet.
+    const strung = new Set();
+    const tips = skeleton.candidates.filter((c) => c.kind === "tip");
+    for (let s = 0; s < (compact ? 14 : 24); s++) {
+      let bucket = -1;
+      for (let p = tips[s % tips.length].node; p && !strung.has(p.index); p = p.parent) {
+        strung.add(p.index);
+        const b = Math.floor(p.ord / 6);
+        if (b === bucket) continue;
+        bucket = b;
+        const turn = p.ord * 0.16; // spiral around the limb
+        const off = p.w * 0.55 + 2;
+        const lit = b % 5 === 0;
+        add(lit ? "bulb" : "wire", p, {
+          ox: Math.cos(turn) * off, oy: Math.sin(turn) * off * 0.5, oz: Math.sin(turn) * off,
+          color: BULBS[(Math.floor(b / 5) + s) % BULBS.length],
+          order: b,
+        });
+      }
+    }
+
+    // Ornaments hang from thinner limbs, kept apart so each one reads.
+    const placed = [];
+    const wanted = compact ? 13 : 24;
+    for (let tries = 0; tries < 1500 && placed.length < wanted; tries++) {
+      const p = pts[(Math.random() * pts.length) | 0];
+      if (p.ord < maxOrd * 0.38 || p.w > 6 || p.y > skeleton.baseY - H * 0.2) continue;
+      if (placed.some((o) => Math.hypot(o.x - p.x, o.y - p.y, (o.z - p.z) * 0.2) < H * 0.1)) continue;
+      placed.push(p);
+      add("bauble", p, { ox: 0, oy: 0, oz: 0, drop: rand(22, 10), size: rand(76, 56), design: (placed.length * 2 + (placed.length >> 2)) % 5, color: GLASS[placed.length % GLASS.length] });
+    }
+    // Highest point, preferring one near the middle of the crown.
+    const rank = (p) => p.y + (Math.abs(p.x - skeleton.baseX) + Math.abs(p.z)) * 0.6;
+    const top = pts.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    add("star", top, { ox: 0, oy: -8, oz: 0, color: GLASS[0], at: 1 });
+    decor = hung;
+  }
+
   // --- Per-frame -----------------------------------------------------------
 
   let n = 0; // particles written this frame
@@ -415,8 +502,10 @@ export function createScene(canvas, { compact, calm }) {
 
     // Shed motes if this device can't hold ~50fps, and restore them when it can.
     if (dtMs < 200) frameAvg += (dtMs - frameAvg) * 0.03;
-    if (frameAvg > 21) quality = Math.max(0.35, quality - 0.004 * dt);
-    else if (frameAvg < 17.5) quality = Math.min(1, quality + 0.001 * dt);
+    // A steady 33ms is a browser or battery cap, not a struggling device.
+    const capped = Math.abs(frameAvg - 33.3) < 1.2;
+    if (frameAvg > 21 && !capped) quality = Math.max(0.35, quality - 0.004 * dt);
+    else if (frameAvg < 17.5 || capped) quality = Math.min(1, quality + 0.001 * dt);
 
     pointer.gather += ((pointer.gathering ? 1 : 0) - pointer.gather) * 0.08 * dt;
     const still = Math.pow(0.8, dt);
@@ -429,6 +518,7 @@ export function createScene(canvas, { compact, calm }) {
     for (let i = 0; i < 3; i++) tint[i] += (tintTarget[i] - tint[i]) * 0.03 * dt;
 
     advanceSignals(dt);
+    easeSeason(dt);
 
     if (Math.abs(bend - builtBend) > 0.004) {
       buildSkeleton();
@@ -459,7 +549,7 @@ export function createScene(canvas, { compact, calm }) {
       for (const m of v.motes) {
         put(
           x0 + m.x * W * vineScale + sway * m.hang, m.y * H * vineScale + Math.min(0, cam.panY * 0.02),
-          m.size, 0.1 * l, 0.2 * l, 0.21 * l, m.a, 1, MOTE
+          m.size, (0.03 + S.ground[0] * 0.55) * l, (0.03 + S.ground[1] * 0.55) * l, (0.09 + S.ground[2] * 0.5) * l, m.a, 1, MOTE
         );
       }
     }
@@ -499,11 +589,13 @@ export function createScene(canvas, { compact, calm }) {
       forceAt(gX, gY);
       const lit = Math.min(1.1, g.lit + lamp * 0.6);
       const big = g.size > 5;
-      const rust = !big && g.patch < 0.12 && Math.sin(g.x * 19 + g.z * 23) > 0;
+      const rust = !big && g.patch < S.litter && Math.sin(g.x * 19 + g.z * 23) > -S.litter;
       const l = 0.65 + g.patch * 0.5;
       put(
         gX + clamp(fx * 9, -40, 40), gY + clamp(fy * 6, -30, 30), g.size * clamp(gs, 0.6, 2.4),
-        l * (rust ? 0.36 : 0.12 + lit * 0.6), l * (rust ? 0.17 : 0.3 + lit * 0.5), l * (rust ? 0.15 : 0.24 + lit * 0.04),
+        l * (rust ? S.litterColor[0] : S.ground[0] + lit * S.groundLit[0]),
+        l * (rust ? S.litterColor[1] : S.ground[1] + lit * S.groundLit[1]),
+        l * (rust ? S.litterColor[2] : S.ground[2] + lit * S.groundLit[2]),
         Math.min(1, (1 - g.rad) * 1.6) * groundIn * (big ? 0.3 : 0.85), big ? 1 : 0.6, MOTE
       );
     }
@@ -514,14 +606,14 @@ export function createScene(canvas, { compact, calm }) {
       const ux = Math.cos(p.a) * p.rad;
       const uz = Math.sin(p.a) * p.rad;
       if (!sprouting || !onGround(ux, uz, 0)) continue;
-      const s = gs * (1 - Math.pow(1 - sprouting, 3));
+      const s = gs * (1 - Math.pow(1 - sprouting, 3)) * S.plantScale;
       const x0 = gX;
       const y0 = gY;
       forceAt(x0, y0 - 24 * s);
       const want = 0.86 + 0.1 * Math.sin(now * 0.0011 + p.phase) * breeze + lamp * 0.9;
       p.glow += (want - p.glow) * 0.07 * dt;
       const lean = Math.sin(now * 0.0009 + p.phase) * 0.05 * breeze + clamp(fx * 0.12, -0.5, 0.5);
-      const [r, g, b] = p.color;
+      const [r, g, b] = p.color.map((v, i) => v + (S.plant[i] - v) * S.plantMix);
       for (const [px, up, , size, kind, soft] of p.parts) {
         const dim = kind === MOTE ? 0.85 : kind === ORB ? 0.6 : 1;
         put(
@@ -647,7 +739,7 @@ export function createScene(canvas, { compact, calm }) {
       const tip = -Math.PI / 2 + 0.5 + w.leaf + w.look * 0.25 + Math.sin(now * 0.0012 + w.phase) * 0.08 * breeze;
       put(
         w.sx + Math.cos(tip) * size * 0.13 + w.look * size * 0.02, w.sy - size * 0.27 + Math.sin(tip) * size * 0.13,
-        size * 0.6, 0.62 + w.warm * 0.3, 0.9, 0.38, 0.95, tip, LEAF
+        size * 0.6, S.plant[0] * 0.75 + w.warm * 0.25, S.plant[1] * 0.95, S.plant[2] * 0.9, 0.95, tip, season.leaf === "blossom" ? BLOSSOM : LEAF
       );
     }
 
@@ -683,16 +775,17 @@ export function createScene(canvas, { compact, calm }) {
         if (born <= 0) continue;
         put(
           tx + (m.x * cosT - m.z * sinT + sway * m.ord) * s, ty + m.y * cosX * s, m.size * dots,
-          0.2 * l, 0.42 * l, (0.46 - near * 0.1) * l, 0.7 * clear * Math.min(1, born), 0.8, MOTE
+          0.2 * l * S.bark[0] + S.snow * 0.16, 0.42 * l * S.bark[1] + S.snow * 0.1, (0.46 - near * 0.1) * l * S.bark[2] + S.snow * 0.08, 0.7 * clear * Math.min(1, born), 0.8, MOTE
         );
       }
-      const [r, g, b] = t.color;
+      const tone = pick(season.leafColors, (t.phase / TAU) % 1);
+      const [r, g, b] = (t.now = (t.now || t.color.slice()).map((v, i) => v + (t.color[i] + (tone[i] - t.color[i]) * S.leafMix - v) * 0.04 * dt));
       for (const m of shape.leaves) {
         const born = (reveal - m.ord) * 7;
         if (born <= 0) continue;
         put(
           tx + (m.x * cosT - m.z * sinT + sway * m.ord) * s, ty + m.y * cosX * s, m.size * Math.max(s, 0.16),
-          r, g, b, (0.2 + near * 0.18) * clear * Math.min(1, born), m.angle, LEAF
+          r, g, b, (0.2 + near * 0.18) * (1 - S.snow * 0.6) * clear * Math.min(1, born), m.angle, LEAF
         );
       }
     }
@@ -765,12 +858,17 @@ export function createScene(canvas, { compact, calm }) {
       const size = (T.size[i] + blur) * clamp(s, 0.55, 5) + (T.dust[i] === 2 ? 0 : heat) + (T.dust[i] === 2 ? 0 : sig * (0.5 + T.shade[i] * T.shade[i] * 3));
       const alpha =
         (T.dust[i] === 1 ? 0.5 : T.dust[i] ? 0.2 : 0.8 + depth * 0.15) * Math.min(1, born * 1.5) * (1 - blur * 0.35) + heat * (T.dust[i] === 2 ? 0.08 : 0.3);
+      // Snow settles along the upper side of each limb.
+      const snow = S.snow * (1 - cheer * 0.45) * (T.jy[i] < -0.05 ? 0.85 : 0.15);
+      const r0 = T.r[i] * S.bark[0] * (1 - snow) + 0.78 * snow;
+      const g0 = T.g[i] * S.bark[1] * (1 - snow) + 0.88 * snow;
+      const b0 = T.b[i] * S.bark[2] * (1 - snow) + snow;
       T.sx[i] = px + T.ox[i];
       T.sy[i] = py + T.oy[i];
       put(
         T.sx[i], T.sy[i], size,
-        T.r[i] + (tint[0] + sig * 0.45 - T.r[i]) * heat, T.g[i] + (tint[1] + sig * 0.45 - T.g[i]) * heat,
-        T.b[i] + (tint[2] + sig * 0.45 - T.b[i]) * heat, Math.min(1, alpha + sig * (T.dust[i] === 2 ? 0.06 : 0.4)) * (1 - hush * 0.5), T.dust[i] === 2 ? 1 : 0.55 + blur * 0.4, MOTE
+        r0 + (tint[0] + sig * 0.45 - r0) * heat, g0 + (tint[1] + sig * 0.45 - g0) * heat,
+        b0 + (tint[2] + sig * 0.45 - b0) * heat, Math.min(1, alpha + sig * (T.dust[i] === 2 ? 0.06 : 0.4)) * (1 - hush * 0.5), T.dust[i] === 2 ? 1 : 0.55 + blur * 0.4, MOTE
       );
     }
 
@@ -821,18 +919,99 @@ export function createScene(canvas, { compact, calm }) {
       const grow = born < 1 ? 1 - Math.pow(1 - born, 3) : 1;
       orb.lift += ((orb === hovered ? 1.5 : 1) - orb.lift) * 0.12 * dt;
       const size = (19 + orb.sizeT * 24) * clamp(s, 0.28, 4) * grow * (0.55 + 0.45 * orb.focus) * orb.lift * (1 + orb.flare * 0.3);
-      const [r, g, b] = orb.color;
+      // Each leaf turns in its own time, starting nearest the trunk: it shrinks
+      // away, then comes back as whatever this season grows.
+      let turn = 1;
+      if (orb.leaf !== season.leaf) {
+        const t = calm ? 1 : (now - seasonAt - hf * 1500 - orb.phase * 130) / 420;
+        turn = clamp(1 - t, 0, 1);
+        if (t >= 1) {
+          if (season.shed < 0.0001 && breeze && Math.random() < 0.3) {
+            spawnPollen(orb.sx, orb.sy, rand(0.6, -0.6), 0.2, orb.now.slice(), 6, 260, 0.012, orb.kind);
+          }
+          orb.leaf = season.leaf;
+          orb.kind = LEAF_KIND[orb.leaf];
+          orb.regrow = 0;
+        }
+      }
+      orb.regrow = Math.min(1, orb.regrow + 0.028 * dt);
+      turn = Math.min(turn, 1 - Math.pow(1 - orb.regrow, 3));
+      // A highlighted leaf drops the season's color and shows its borough's.
+      const tone = pick(season.leafColors, orb.tone);
+      const mix = S.leafMix * (1 - clamp((orb.focus - 1) / 0.5, 0, 1));
+      for (let i = 0; i < 3; i++) {
+        orb.now[i] += (orb.color[i] + (tone[i] - orb.color[i]) * mix - orb.now[i]) * 0.06 * dt;
+      }
+      const [r, g, b] = orb.now;
       const flutter = Math.sin(roll * 1.7 + orb.phase) * 0.22 * breeze + orb.vx * 0.05;
-      put(orb.sx, orb.sy, size, r, g, b, Math.min(1, pulse * orb.focus * (orb.dead ? 0.4 : 0.95) + orb.flare * 0.5) * grow, orb.angle + flutter, LEAF);
+      put(orb.sx, orb.sy, size * turn * S.leafScale, r, g, b, Math.min(1, pulse * orb.focus * (orb.dead ? 0.4 : 0.95) * (focus ? 1 : 1 - cheer * 0.45) + orb.flare * 0.5) * grow, orb.angle + flutter, orb.kind);
       if (orb.lift > 1.02) {
         const on = Math.min(1, (orb.lift - 1) * 2);
         put(orb.sx, orb.sy, clamp(size * 0.72, 30, 90) * (1.3 - on * 0.3), 1, 1, 0.92, on * 0.95, 0, RING);
       }
 
-      if (startTime && grown >= 1 && breeze && Math.random() < 0.0001 * dt) {
-        spawnPollen(orb.sx, orb.sy, rand(0.3, -0.3), 0.1, orb.color, 6, 420, 0.006, true);
+      if (startTime && grown >= 1 && breeze && Math.random() < S.shed * dt) {
+        spawnPollen(orb.sx, orb.sy, rand(0.3, -0.3), 0.1, orb.now.slice(), 6, 420, 0.006, orb.kind);
       }
     }
+
+    // December trimmings, lit in order from the trunk outward.
+    const solids = [];
+    const dressed = december && season === SEASONS.winter && grown >= 1;
+    cheer = clamp(cheer + (dressed ? 0.008 : -0.02) * dt, 0, 1);
+    if (cheer) {
+      const quiet = 1 - hush * 0.85;
+      for (const d of decor) {
+        const on = clamp((cheer * 1.25 - d.at) * 6, 0, 1);
+        if (!on) continue;
+        const p = skeleton.branchPoints[d.node];
+        const roll = now * 0.0008 + p.x * 0.006;
+        const dx = p.x + d.ox + Math.sin(roll) * 3.2 * d.at * gust - bx;
+        const dy = p.y + d.oy + Math.cos(roll * 1.3) * 1.5 * d.at * gust - by;
+        const wz = p.z + d.oz;
+        const x1 = dx * cosY - wz * sinY;
+        const z1 = dx * sinY + wz * cosY;
+        const z2 = dy * sinX + z1 * cosX;
+        if (z2 > FOCAL * 0.85) continue;
+        const s = (FOCAL / (FOCAL - z2)) * cam.zoom;
+        const x = bx + x1 * s + cam.panX;
+        const y = by + (dy * cosX - z1 * sinX) * s + cam.panY;
+        const [r, g, b] = d.color;
+        if (d.type === "wire") {
+          put(x, y, 1.7 * clamp(s, 0.6, 3), 0.16, 0.36, 0.24, 0.7 * on * quiet, 0.5, MOTE);
+        } else if (d.type === "bulb") {
+          // A slow shimmer runs along each string.
+          const beat = 0.74 + 0.26 * Math.sin(now * 0.0016 - d.order * 0.45 + d.phase * 0.25) * breeze;
+          put(x, y, 34 * clamp(s, 0.3, 3) * (0.8 + beat * 0.25), r, g, b, on * beat * quiet, -1, ORB);
+        } else if (d.type === "star") {
+          const beat = 1 + 0.05 * Math.sin(now * 0.0014) * breeze;
+          const size = 104 * s * on;
+          const tilt = Math.sin(now * 0.0006) * 0.04 * breeze;
+          // Pivots at the cone's foot, which sits a little below the branch tip.
+          const rise = size * 0.1;
+          solids.push([1e9, x + Math.sin(-tilt) * -rise, y - Math.cos(tilt) * rise, size, r * beat, g * beat, b * beat, on * quiet, tilt, STAR]);
+        } else {
+          // Ornaments are pendulums: the pointer and clicks set them swinging.
+          const len = (d.drop + d.size * 0.36) * s;
+          forceAt(x + Math.sin(d.swing) * len, y + Math.cos(d.swing) * len);
+          d.vswing += (fx * 0.011 - Math.sin(d.swing) * 0.011 + Math.sin(now * 0.0011 + d.phase) * 0.00022 * breeze) * dt;
+          d.vswing *= Math.pow(0.982, dt);
+          d.swing = clamp(d.swing + d.vswing * dt, -1.1, 1.1);
+          const sin = Math.sin(d.swing);
+          const cos = Math.cos(d.swing);
+          for (let k = 1; k < 5; k++) {
+            const t = (k / 5) * d.drop * s;
+            put(x + sin * t, y + cos * t, 1.6, 0.75, 0.72, 0.6, 0.55 * on * quiet, 0.5, MOTE);
+          }
+          solids.push([z2, x + sin * len, y + cos * len, d.size * s * (0.5 + on * 0.5), r, g, b, on * quiet, d.design * 4 + d.swing, BAUBLE]);
+        }
+      }
+    }
+
+    const solidFrom = n;
+    solids.sort((a, b) => a[0] - b[0]); // far to near, since they cover each other
+    for (const [, ...o] of solids) put(...o);
+    const solidTo = n;
 
     // Free-floating dust between viewer and tree, mostly out of focus.
     for (const d of dust) {
@@ -856,6 +1035,43 @@ export function createScene(canvas, { compact, calm }) {
       put(x + d.ox, y + d.oy, d.size * Math.min(s, 3) * (1 + near * 5), 0.72, 0.86, 0.6, 0.4 - near * 0.31, 1, MOTE);
     }
 
+    const swapping = weather !== season.weather;
+    weatherAmount = clamp(weatherAmount + (swapping ? -0.012 : 0.006) * dt, 0, startTime && !calm ? 1 : 0);
+    if (swapping && !weatherAmount) weather = season.weather;
+    const airborne = Math.floor(N_WEATHER * (weather === "snow" ? 1 : weather === "firefly" ? 0.16 : 0.2));
+    for (let i = 0; weatherAmount && i < airborne; i++) {
+      const q = flakes[i];
+      const close = 0.35 + q.depth * 0.65;
+      const [r, g, b] = pick(season.weather === weather ? season.weatherColors : [tint], q.tone);
+      const soft = weatherAmount * (1 - hush * 0.75);
+      const slide = cam.rotY * W * 0.3 * close + cam.panX * 0.3 * close;
+      const span = W * 1.2;
+      const x = ((((q.x * span + slide) % span) + span) % span) - W * 0.1 + q.dx;
+      const land = by + cam.panY + (q.depth - 0.35) * H * 0.3; // nearer ones land lower
+      if (weather === "firefly") {
+        const y = land - 20 - q.y * H * 0.42 + Math.sin(now * 0.0006 + q.phase * 2) * 24 + q.dy;
+        q.x += Math.cos(now * 0.0004 + q.phase) * 0.00022 * dt;
+        forceAt(x, y);
+        const beat = Math.pow(Math.max(0, Math.sin(now * 0.0011 + q.phase * 3)), 3);
+        put(x, y, 14 * close + 5, r, g, b, beat * soft, 0, ORB);
+      } else {
+        const snowing = weather === "snow";
+        const y = q.y * (land + 40) - 40 + q.dy;
+        q.y += ((snowing ? 0.0011 : 0.0009) * close + 0.0003) * dt;
+        q.x += (Math.sin(now * 0.0008 + q.phase) * 0.00025 + 0.00012) * dt;
+        if (q.y > 1) {
+          q.y = 0;
+          q.x = Math.random();
+        }
+        forceAt(x, y);
+        const fade = clamp((1 - q.y) * 9, 0, 1) * soft;
+        if (snowing) put(x, y, 1.6 + close * close * 4.4, r, g, b, fade * (0.35 + close * 0.45), 0.85, MOTE);
+        else put(x, y, 15 + close * 15, r, g, b, fade * 0.8, q.phase + now * 0.0009 * q.spin, weather === "petal" && i % 3 === 0 ? BLOSSOM : LEAF);
+      }
+      q.dx = (q.dx + fx * 1.2 * dt) * Math.pow(0.97, dt);
+      q.dy = (q.dy + fy * 1.2 * dt) * Math.pow(0.97, dt);
+    }
+
     for (const p of pollen) {
       if (p.life <= 0) continue;
       p.life -= dt;
@@ -866,14 +1082,16 @@ export function createScene(canvas, { compact, calm }) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       const age = p.life / p.span;
-      put(p.x, p.y, p.size * 4, p.color[0], p.color[1], p.color[2], Math.min(1, age * 2.5) * 0.85 * (1 - hush * 0.92), p.phase + p.life * 0.03, p.leaf ? LEAF : ORB);
+      put(p.x, p.y, p.size * 4, p.color[0], p.color[1], p.color[2], Math.min(1, age * 2.5) * 0.85 * (1 - hush * 0.92), p.phase + p.life * 0.03, p.kind);
     }
 
-    gfx.draw(n, { time: calm ? 0 : now, lookX: -cam.rotY * 0.55, lookY: 0, tint, glowX: bx + cam.panX, glowY: by + cam.panY - 60 * cam.zoom });
+    gfx.draw(n, { time: calm ? 0 : now, lookX: -cam.rotY * 0.55, lookY: 0, tint, glowX: bx + cam.panX, glowY: by + cam.panY - 60 * cam.zoom, sky: S.sky, pool: S.pool, heat: S.heat, solidFrom, solidTo });
     return grown >= 1;
   }
 
   let hovered = null;
+  aimTint(false);
+  tint = tintTarget.slice();
 
   return {
     pointer,
@@ -885,12 +1103,24 @@ export function createScene(canvas, { compact, calm }) {
       H = h;
       gfx.resize(w, h);
       if (!changed && skeleton) return;
-      const first = !skeleton;
+      const points = skeleton?.branchPoints.length;
       buildGrove();
       buildSkeleton();
-      if (first) assignMotes();
+      // A new size can grow a tree with a different number of points, which
+      // leaves motes and signals pointing at ones that no longer exist.
+      if (skeleton.branchPoints.length !== points) {
+        assignMotes();
+        signals = [];
+      }
+      trimTree();
       layoutMotes(true);
       layoutOrbs(true);
+    },
+    setSeason(name) {
+      if (SEASONS[name] === season) return;
+      season = SEASONS[name];
+      seasonAt = performance.now();
+      aimTint(named);
     },
     setBend(v) {
       bend = v;
@@ -903,6 +1133,8 @@ export function createScene(canvas, { compact, calm }) {
       buildSkeleton();
       signals = [];
       assignMotes();
+      trimTree();
+      cheer = 0; // the new shape is trimmed again from the trunk
       layoutMotes(calm);
       layoutOrbs(calm);
       if (!calm) turbulence = 1;
@@ -911,7 +1143,7 @@ export function createScene(canvas, { compact, calm }) {
       const now = performance.now();
       // Outgoing trees drop their light as falling pollen.
       for (const orb of orbs) {
-        if (orb.shown) spawnPollen(orb.sx, orb.sy, rand(1.2, -1.2), rand(0.4, -1), orb.color, 6, rand(190, 90), 0.035, true);
+        if (orb.shown) spawnPollen(orb.sx, orb.sy, rand(1.2, -1.2), rand(0.4, -1), orb.now, 6, rand(190, 90), 0.035, orb.kind);
       }
       const replacing = orbs.length > 0;
       orbs = trees.slice(0, MAX_ORBS).map((tree) => {
@@ -924,13 +1156,15 @@ export function createScene(canvas, { compact, calm }) {
           dead: pal.dead,
           jx: rand(4, -4), jy: rand(4, -4), jz: rand(4, -4),
           ox: 0, oy: 0, vx: 0, vy: 0, sx: 0, sy: 0,
-          phase: rand(TAU), angle: rand(TAU), focus: 1, flare: 0, lift: 1, shown: false,
+          phase: rand(TAU), angle: rand(TAU), focus: 1, tone: Math.random(), now: pal.rgb.slice(), leaf: season.leaf, kind: LEAF_KIND[season.leaf], regrow: 1, flare: 0, lift: 1, shown: false,
           birth: replacing ? now + rand(1100, 200) : 0,
         };
       });
       layoutOrbs(true);
       hovered = null;
-      tintTarget = hslToRgb(boroughHue(borough), 0.6, 0.62);
+      boroughTint = hslToRgb(boroughHue(borough), 0.6, 0.62);
+      named = Boolean(borough);
+      aimTint(named);
     },
     begin() {
       if (!startTime) startTime = calm ? performance.now() - GROWTH_MS : performance.now();
@@ -990,7 +1224,7 @@ export function createScene(canvas, { compact, calm }) {
       for (let i = 0; i < 6 * power; i++) {
         const a = rand(TAU);
         const v = rand(1.3, 0.3) * power;
-        const color = orbs.length ? orbs[(Math.random() * orbs.length) | 0].color : tint;
+        const color = orbs.length ? orbs[(Math.random() * orbs.length) | 0].now.slice() : tint;
         spawnPollen(x, y, Math.cos(a) * v, Math.sin(a) * v, color, rand(2, 1.1), rand(80, 40), 0.01);
       }
     },
