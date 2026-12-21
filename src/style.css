@@ -1,26 +1,19 @@
 @font-face {
-  font-family: "Nudica Mono";
-  src: url("./fonts/nudicamono-medium-webfont.woff2") format("woff2"),
-    url("./fonts/nudicamono-medium-webfont.woff") format("woff"),
-    url("./fonts/nudicamono-medium-webfont.ttf") format("truetype");
-  font-weight: 500;
+  font-family: "Uncut Sans";
+  src: url("./fonts/UncutSans-Variable.woff") format("woff");
+  font-weight: 300 700;
   font-style: normal;
   font-display: swap;
 }
 
 :root {
-  --bg: #2d2d2d;
-  --fg: #f9f9f9;
-  --muted: #99a9c1;
-  --accent: #0066ff;
-  /* Frosted glass: a faint tint so the blurred scene reads through it, a
-     bright translucent edge, a saturated blur, and a soft shadow + inner
-     highlight for the lifted-pane depth. */
-  --panel: rgba(28, 32, 38, 0.28);
-  --panel-border: rgba(255, 255, 255, 0.16);
-  --panel-blur: saturate(170%) blur(18px);
-  --panel-shadow: 0 8px 32px rgba(0, 0, 0, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --bg: #070813;
+  --fg: #f3f6e8;
+  --muted: #a9b5ae;
+  --accent: #d9ec79; /* follows the selected borough, set in main.js */
+  --surface: #16202a;
+  --surface-hover: #22303a;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {
@@ -30,22 +23,32 @@
 html,
 body {
   margin: 0;
-  padding: 0;
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font-family: "Nudica Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: "Uncut Sans", system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 14px;
   overflow: hidden;
 }
 
-#canvas-host {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
+[hidden] {
+  display: none !important;
 }
 
-#canvas-host canvas {
-  display: block;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   cursor: grab;
   touch-action: none;
   -webkit-user-select: none;
@@ -53,220 +56,326 @@ body {
   -webkit-touch-callout: none;
 }
 
-#canvas-host canvas:active {
+#scene.on-leaf,
+#scene.on-wisp {
+  cursor: pointer;
+}
+
+#scene.dragging {
   cursor: grabbing;
 }
 
+/* --- Controls ----------------------------------------------------------- */
+
 #hud {
   position: fixed;
-  top: 14px;
-  left: 14px;
-  right: 14px;
+  inset: 0;
   z-index: 10;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   pointer-events: none;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
+}
+
+#hud,
+#hud-toggle {
+  transition: opacity 0.6s ease, visibility 0.6s;
+}
+
+/* Shade behind the controls so labels stay readable over the undergrowth. */
+#hud::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 176px;
+  background: linear-gradient(transparent, rgb(7 8 19 / 0.82) 60%);
+}
+
+body.intro-pending #hud,
+body.intro-pending #hud-toggle,
+body.hud-hidden #hud {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#place {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  text-shadow: 0 0 12px rgb(7 8 19 / 0.8);
 }
 
 #status {
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  padding: 8px 12px;
-  border-radius: 10px;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
-#controls {
+#status em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+#date {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+#boroughs {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 16px 0 0 -8px;
+  padding: 0;
+  border: 0;
   pointer-events: auto;
 }
 
-#controls button,
-#controls select {
-  background: var(--panel);
-  color: var(--fg);
-  border: 1px solid var(--panel-border);
-  padding: 8px 12px;
-  border-radius: 10px;
-  font: inherit;
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
-  cursor: pointer;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
-  transition: border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Custom frosted dropdown: drop the native chrome and draw our own caret so
-   the control reads as the same glass pane as the buttons. */
-#controls select {
-  -webkit-appearance: none;
-  appearance: none;
-  padding-right: 30px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 15px) center, calc(100% - 10px) center;
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-  transition: border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Best-effort styling for the popup list (honored by Blink/Chromium). */
-#controls select option {
-  background: rgba(18, 22, 28, 0.96);
-  color: var(--fg);
-}
-
-#controls button:hover,
-#controls select:hover {
-  border-color: rgba(120, 170, 255, 0.55);
-  color: var(--accent);
-  background-color: rgba(0, 102, 255, 0.14);
-  transform: translateY(-1.5px);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42),
-    0 0 16px rgba(0, 102, 255, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26);
-}
-
-#controls button:active,
-#controls select:active {
-  transform: translateY(0) scale(0.97);
-  background-color: rgba(0, 102, 255, 0.2);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4),
-    inset 0 2px 8px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  transition-duration: 90ms;
-}
-
-#controls button:focus-visible,
-#controls select:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4),
-    0 0 0 2px rgba(0, 102, 255, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-
-.bend-control,
-.count-control {
-  display: inline-flex;
+#boroughs label {
+  position: relative;
+  display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  padding: 6px 12px;
-  border-radius: 10px;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
+  min-height: 32px;
+  padding: 0 12px 0 8px;
+  border-radius: 16px;
   color: var(--muted);
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
-  transition: border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  cursor: pointer;
+  transition: color 200ms ease;
 }
 
-.count-control:focus-within {
-  border-color: rgba(120, 170, 255, 0.55);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42),
-    0 0 16px rgba(0, 102, 255, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26);
-}
-
-#tree-count {
-  width: 3.4em;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--fg);
-  font: inherit;
-  letter-spacing: 0.08em;
-  text-align: right;
-  -moz-appearance: textfield;
-}
-
-#tree-count::-webkit-inner-spin-button,
-#tree-count::-webkit-outer-spin-button {
-  opacity: 0.6;
-  height: 18px;
-}
-
-#bend {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 110px;
-  height: 4px;
-  background: rgba(232, 226, 207, 0.2);
-  border-radius: 2px;
-  outline: none;
+#boroughs input {
+  position: absolute;
+  inset: 0;
   margin: 0;
-}
-
-#bend::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  background: var(--accent);
-  border-radius: 2px;
-  cursor: pointer;
-  border: none;
-}
-
-#bend::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  background: var(--accent);
-  border-radius: 2px;
-  border: none;
+  opacity: 0;
   cursor: pointer;
 }
+
+/* Each borough's mote is the color of its lights on the tree. */
+#boroughs i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mote);
+  opacity: 0.65;
+  transition: transform 300ms var(--ease), box-shadow 300ms ease, opacity 200ms ease;
+}
+
+#boroughs label:hover,
+#boroughs label:has(:checked) {
+  color: var(--fg);
+}
+
+#boroughs label:hover i {
+  opacity: 1;
+  transform: scale(1.25);
+}
+
+#boroughs label:has(:checked) i {
+  opacity: 1;
+  transform: scale(1.35);
+  box-shadow: 0 0 10px 2px var(--mote);
+}
+
+#dock {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+  pointer-events: auto;
+}
+
+.slider {
+  display: block;
+  width: 176px;
+}
+
+.slider-label {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+}
+
+.slider-label output {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The canvas draws the visible slider; the native input on top handles
+   pointer, keyboard and assistive tech. */
+.slider-track {
+  position: relative;
+  display: block;
+  height: 36px;
+  border-radius: 8px;
+}
+
+.slider-track canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.slider-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: grab;
+}
+
+.slider-track input:active {
+  cursor: grabbing;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 200ms ease, color 200ms ease, transform 200ms var(--ease), opacity 200ms ease;
+}
+
+.actions button {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  white-space: nowrap;
+}
+
+button:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+button:active {
+  transform: scale(0.96);
+}
+
+button:disabled {
+  color: var(--muted);
+  background: var(--surface);
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+button[aria-busy="true"] {
+  color: var(--muted);
+}
+
+button:focus-visible,
+#boroughs label:has(:focus-visible),
+.slider-track:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#hud-toggle {
+  position: fixed;
+  top: 20px;
+  right: 24px;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+#hud-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+#hud-toggle .icon-eye-off,
+body.hud-hidden #hud-toggle .icon-eye {
+  display: none;
+}
+
+body.hud-hidden #hud-toggle .icon-eye-off {
+  display: block;
+}
+
+/* --- Tree details and hints ---------------------------------------------- */
 
 #tooltip {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 20;
   pointer-events: none;
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  padding: 8px 10px;
-  border-radius: 10px;
-  font-size: 11px;
-  line-height: 1.5;
-  letter-spacing: 0.04em;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
-  max-width: 220px;
-  transform: translate(12px, 12px);
+  width: max-content;
+  max-width: 240px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgb(22 32 42 / 0.94);
+  line-height: 1.45;
 }
 
 #tooltip strong {
-  color: var(--accent);
+  display: block;
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--leaf);
   font-weight: 500;
-  text-transform: capitalize;
 }
 
-#tooltip .row {
+#tooltip strong::first-letter {
+  text-transform: uppercase;
+}
+
+#tooltip p {
+  margin: 0;
   color: var(--muted);
 }
 
-#tooltip .row span {
+#tooltip .count {
+  color: var(--fg);
+}
+
+#tooltip p + p {
+  margin-top: 8px;
+}
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 112px;
+  z-index: 20;
+  display: flex;
+  gap: 24px;
+  width: max-content;
+  padding: 12px 20px;
+  border-radius: 22px;
+  background: rgb(22 32 42 / 0.94);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.5s ease, transform 0.5s var(--ease);
+}
+
+#toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#toast b {
+  font-weight: 500;
   color: var(--fg);
 }
 
@@ -290,18 +399,17 @@ body {
 
 .loading-inner {
   text-align: center;
-  letter-spacing: 0.18em;
-  text-transform: lowercase;
+  letter-spacing: 0.02em;
 }
 
 .loading-title {
-  font-size: 13px;
+  font-size: 15px;
   color: var(--fg);
   margin-top: 18px;
 }
 
 .loading-sub {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 14px;
 }
@@ -317,171 +425,65 @@ body {
   height: 180px;
 }
 
-/* Controls start hidden during the intro grow-in, then fade in once the
-   forest finishes growing and the hint toast has appeared. */
-#hud,
-#hud-toggle {
-  transition: opacity 0.8s ease;
-}
-
-body.intro-pending #hud,
-body.intro-pending #hud-toggle {
-  opacity: 0;
-  pointer-events: none;
-}
-
-#toast {
-  position: fixed;
-  left: 50%;
-  top: 38%;
-  z-index: 20;
-  transform: translate(-50%, -8px);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 260px;
-  padding: 24px 30px;
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  border-radius: 16px;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
-  color: var(--fg);
-  font-size: 15px;
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.5s ease, transform 0.5s ease;
-}
-
-#toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-#toast .toast-title {
-  text-align: center;
-  opacity: 0.6;
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-
-#toast .toast-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-#toast .toast-gesture {
-  opacity: 0.65;
-}
-
-#toast .toast-action {
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-#hud-toggle {
-  display: none;
-  position: fixed;
-  right: 14px;
-  bottom: 14px;
-  z-index: 11;
-  width: 48px;
-  height: 48px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--fg);
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  border-radius: 50%;
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  box-shadow: var(--panel-shadow);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-#hud-toggle svg {
-  width: 22px;
-  height: 22px;
-}
-
-#hud-toggle .icon-eye-off {
-  display: none;
-}
-
-/* When the HUD is hidden, swap to the eye-off icon. */
-body.hud-hidden #hud {
-  display: none;
-}
-
-body.hud-hidden #hud-toggle .icon-eye {
-  display: none;
-}
-
-body.hud-hidden #hud-toggle .icon-eye-off {
-  display: block;
-}
-
-@media (max-width: 640px) {
-  #hud-toggle {
-    display: flex;
+@media (max-width: 760px) {
+  #hud::before {
+    height: 232px;
   }
-  #hud {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    top: 8px;
-    left: 8px;
-    right: 8px;
+  #place {
+    top: 16px;
+    left: 16px;
+    right: 16px;
   }
   #status {
-    text-align: center;
-    font-size: 11px;
+    padding-right: 56px;
   }
-  #controls {
+  #boroughs {
+    flex-flow: row wrap;
+    margin-top: 8px;
+  }
+  #boroughs label {
+    min-height: 40px;
+  }
+  #hud-toggle {
+    top: 12px;
+    right: 16px;
+    width: 44px;
+    height: 44px;
+  }
+  #dock {
+    left: 16px;
+    right: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    transform: none;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 6px;
+    gap: 8px 24px;
   }
-  #controls button,
-  #controls select {
-    flex: 1 1 auto;
-    min-height: 44px;
-    padding: 10px 12px;
-    font-size: 12px;
-  }
-  .bend-control,
-  .count-control {
-    flex: 1 1 100%;
-    justify-content: space-between;
-    min-height: 44px;
-    padding: 8px 14px;
-  }
-  #tree-count {
-    width: 4.5em;
-    font-size: 14px;
-  }
-  #bend {
-    flex: 1;
+  .slider {
+    flex: 1 1 0;
     width: auto;
-    height: 6px;
   }
-  #bend::-webkit-slider-thumb {
-    width: 22px;
-    height: 22px;
+  .slider-track {
+    height: 44px;
   }
-  #bend::-moz-range-thumb {
-    width: 22px;
-    height: 22px;
+  .actions {
+    flex: 1 1 100%;
   }
-  #tooltip {
-    max-width: 70vw;
-    font-size: 12px;
+  .actions button {
+    flex: 1;
+    height: 44px;
+    padding: 0 8px;
+    border-radius: 22px;
+  }
+  #toast {
+    bottom: 168px;
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 8px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
   }
 }

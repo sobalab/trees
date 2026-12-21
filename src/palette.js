@@ -1,9 +1,9 @@
 const BOROUGH_TINT = {
-  Manhattan: { h: 220 },
-  Brooklyn: { h: 280 },
-  Queens: { h: 55 },
-  Bronx: { h: 36 },
-  "Staten Island": { h: 85 },
+  Manhattan: { h: 192 },
+  Brooklyn: { h: 14 },
+  Queens: { h: 70 },
+  Bronx: { h: 40 },
+  "Staten Island": { h: 128 },
 };
 
 const HEALTH_VIGOR = {
@@ -14,28 +14,34 @@ const HEALTH_VIGOR = {
 
 // CSS color matching the particle tint for a borough ("" = all boroughs / NYC).
 export function boroughColor(borough) {
-  const tint = BOROUGH_TINT[borough] || { h: 160 };
-  return `hsl(${tint.h}, 75%, 65%)`;
+  return `hsl(${boroughHue(borough)}, 75%, 70%)`;
+}
+
+export function boroughHue(borough) {
+  return (BOROUGH_TINT[borough] || { h: 74 }).h;
+}
+
+export function hslToRgb(h, s, l) {
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return [f(0), f(8), f(4)];
 }
 
 export function orbPalette(tree) {
-  const tint = BOROUGH_TINT[tree.borough] || { h: 160 };
+  const tint = BOROUGH_TINT[tree.borough] || { h: 74 };
   const dead = tree.status !== "Alive";
   const vigor = dead ? 0.05 : HEALTH_VIGOR[tree.health] ?? 0.7;
 
-  const speciesShift = (hashSpecies(tree.species) - 0.5) * 28;
+  const speciesShift = (hashSpecies(tree.species) - 0.5) * 16;
   const hue = (tint.h + speciesShift + 360) % 360;
 
   return {
-    core: { h: hue, s: 25 + 50 * vigor, b: 95 + 5 * vigor },
-    halo: { h: hue, s: 70, b: 100 },
-    vigor,
+    // Healthier trees burn more saturated; dead ones fade to pale ash.
+    rgb: hslToRgb(hue, 0.15 + 0.75 * vigor, 0.66),
     dead,
   };
 }
-
-export const BRANCH_COLOR = { h: 170, s: 8, b: 66 };
-export const BRANCH_HALO = { h: 178, s: 40, b: 94 };
 
 const SPECIES_HASH = new Map();
 export function hashSpecies(name) {

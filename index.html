@@ -8,28 +8,39 @@
   </head>
   <body class="intro-pending">
     <div id="hud">
-      <div id="status">loading the forest…</div>
-      <div id="controls">
-        <button id="new-shape" type="button">NEW TREE</button>
-        <button id="reseed" type="button">RESEED</button>
-        <button id="reset-view" type="button">RESET VIEW</button>
-        <label class="count-control">
-          <span>TREES</span>
-          <input id="tree-count" type="number" min="250" max="999" step="1" value="500" />
+      <header id="place">
+        <h1 id="status" aria-live="polite">Loading the forest…</h1>
+        <p id="date"></p>
+        <fieldset id="boroughs">
+          <legend class="sr-only">Show trees from</legend>
+          <label><input type="radio" name="borough" value="" checked /><i></i><span>All boroughs</span></label>
+          <label><input type="radio" name="borough" value="Manhattan" /><i></i><span>Manhattan</span></label>
+          <label><input type="radio" name="borough" value="Brooklyn" /><i></i><span>Brooklyn</span></label>
+          <label><input type="radio" name="borough" value="Queens" /><i></i><span>Queens</span></label>
+          <label><input type="radio" name="borough" value="Bronx" /><i></i><span>Bronx</span></label>
+          <label><input type="radio" name="borough" value="Staten Island" /><i></i><span>Staten Island</span></label>
+        </fieldset>
+      </header>
+      <div id="dock">
+        <label class="slider" title="How many street trees to show">
+          <span class="slider-label">Trees <output id="tree-count-value">500</output></span>
+          <span class="slider-track">
+            <canvas aria-hidden="true"></canvas>
+            <input id="tree-count" type="range" min="250" max="999" step="1" value="500" />
+          </span>
         </label>
-        <label class="bend-control">
-          <span>BEND</span>
-          <input id="bend" type="range" min="0.25" max="1.7" step="0.01" value="1" />
+        <label class="slider" title="How wide the branches open. Arrow keys work too.">
+          <span class="slider-label">Branch spread</span>
+          <span class="slider-track">
+            <canvas aria-hidden="true"></canvas>
+            <input id="bend" type="range" min="0.25" max="1.7" step="0.01" value="1" />
+          </span>
         </label>
-        <select id="borough">
-
-          <option value="">ALL BOROUGHS</option>
-          <option value="Manhattan">Manhattan</option>
-          <option value="Brooklyn">Brooklyn</option>
-          <option value="Queens">Queens</option>
-          <option value="Bronx">Bronx</option>
-          <option value="Staten Island">Staten Island</option>
-        </select>
+        <div class="actions">
+          <button id="new-shape" type="button" title="Grow a different tree shape">New shape</button>
+          <button id="reseed" type="button" title="Load a different set of street trees">New trees</button>
+          <button id="reset-view" type="button" title="Return to the starting view" disabled>Reset view</button>
+        </div>
       </div>
     </div>
     <button id="hud-toggle" type="button" aria-label="Hide controls" aria-pressed="false">
@@ -43,14 +54,14 @@
         <path d="M2 2l20 20" />
       </svg>
     </button>
-    <div id="canvas-host"></div>
+    <canvas id="scene" aria-label="A tree made of glowing particles, one light for each New York City street tree"></canvas>
     <div id="toast" hidden></div>
     <div id="tooltip" hidden></div>
     <div id="loading">
       <div class="loading-inner">
         <canvas class="seed-canvas" aria-hidden="true"></canvas>
-        <div class="loading-title">planting the seeds</div>
-        <div class="loading-sub">fetching nyc street tree census</div>
+        <div class="loading-title">Planting the seeds</div>
+        <div class="loading-sub">Fetching the NYC street tree census</div>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

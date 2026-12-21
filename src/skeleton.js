@@ -10,7 +10,7 @@ function mulberry32(seed) {
   };
 }
 
-const PIXEL = 1; // finer positioning grid — higher-resolution, cleaner dotted lines
+const PIXEL = 1; // minimum branch width
 const TAU = Math.PI * 2;
 
 function tiltDirection(dx, dy, dz, bend, az) {
@@ -62,48 +62,15 @@ function blendDir(dir, ty, t) {
   return { x: x / len, y: y / len, z: z / len };
 }
 
-const snap = (v) => Math.round(v / PIXEL) * PIXEL;
-
 // ---------------------------------------------------------------------------
-// Tree archetypes (numbered after the botanical plate they're modeled on).
-//   fir/columnar/spruce — excurrent conifers: central leader + lateral whorls,
-//     silhouette shaped by how lateral length tapers up the cone.
-//   pine — excurrent but bare-trunked: branches only in the top crown, swept up.
-//   broadleaf — decurrent: no leader, repeated spreading forks (rounded crown).
+// Tree archetypes. Every one keeps a clear trunk so it reads as a tree.
+//   pine: bare trunk, branches only in the top crown, swept up into an umbrella.
+//   broadleaf: repeated spreading forks, rounded crown.
+//   elm: the same forks held narrow and upright, like a vase.
+//   willow: outer branches run long and fall toward the ground.
+//   windswept: the whole crown streams to one side.
 // ---------------------------------------------------------------------------
 const FORMS = {
-  fir: {
-    growth: "excurrent",
-    trunkLenFactor: 0.6,
-    trunkWidthFactor: 0.018,
-    crownStart: 0.05,
-    whorls: 17,
-    perWhorl: 6,
-    lateralBase: 0.4,
-    coneExp: 1.3,
-    lateralBend: 1.5,
-    gravity: 1,
-    lateralDroop: 0.14,
-    droopT: 0.18,
-    jitter: 0.5,
-    sprayDepth: 2,
-  },
-  columnar: {
-    growth: "excurrent",
-    trunkLenFactor: 0.67,
-    trunkWidthFactor: 0.016,
-    crownStart: 0.05,
-    whorls: 23,
-    perWhorl: 6,
-    lateralBase: 0.22,
-    coneExp: 0.7,
-    lateralBend: 1.22,
-    gravity: 1,
-    lateralDroop: 0.05,
-    droopT: 0.1,
-    jitter: 0.35,
-    sprayDepth: 2,
-  },
   pine: {
     growth: "excurrent",
     trunkLenFactor: 0.66,
@@ -120,23 +87,10 @@ const FORMS = {
     jitter: 0.9,
     sprayDepth: 3,
   },
-  spruce: {
-    growth: "excurrent",
-    trunkLenFactor: 0.56,
-    trunkWidthFactor: 0.019,
-    crownStart: 0.03,
-    whorls: 18,
-    perWhorl: 7,
-    lateralBase: 0.5,
-    coneExp: 1.5,
-    lateralBend: 1.6,
-    gravity: 1,
-    lateralDroop: 0.24,
-    droopT: 0.28,
-    jitter: 0.5,
-    sprayDepth: 2,
-  },
   broadleaf: { growth: "decurrent" },
+  elm: { growth: "decurrent", trunk: 0.27, spread: 0.85, lift: 0.004 },
+  willow: { growth: "decurrent", trunk: 0.27, spread: 1.05, droop: 0.2, trail: 1.75 },
+  windswept: { growth: "decurrent", trunk: 0.24, spread: 1, wind: 0.006 },
 };
 
 export const TREE_FORMS = Object.keys(FORMS);
@@ -150,10 +104,10 @@ export function generateSkeleton({ width, height, seed = 13, bendScale = 1.0, fo
   if (params.growth === "excurrent") {
     return generateExcurrent({ width, height, seed, bendScale, params });
   }
-  return generateDecurrent({ width, height, seed, bendScale });
+  return generateDecurrent({ width, height, seed, bendScale, params });
 }
 
-// --- Conifers: central trunk with lateral whorls --------------------------
+// --- Pine: central trunk with lateral whorls --------------------------
 
 function generateExcurrent({ width, height, seed, bendScale, params }) {
   const rng = mulberry32(seed);
@@ -172,6 +126,7 @@ function generateExcurrent({ width, height, seed, bendScale, params }) {
   // Walk the leader straight up, sampling it so whorls can attach along it.
   const segs = Math.max(30, Math.floor(trunkLen / 3.5));
   const samples = [];
+  let node = null; // previous point toward the root
   let x = baseX;
   let y = baseY;
   let z = 0;
@@ -185,12 +140,13 @@ function generateExcurrent({ width, height, seed, bendScale, params }) {
     const hf = i / segs;
     const ord = hf * trunkLen;
     const taper = 1 - 0.82 * hf;
-    const w = Math.max(PIXEL, Math.round((trunkWidth * taper) / PIXEL) * PIXEL);
-    branchPoints.push({ x: snap(x), y: snap(y), z: snap(z), ord, depth: 8, w });
+    const w = Math.max(PIXEL, trunkWidth * taper);
+    node = { x, y, z, ord, depth: 8, w, parent: node };
+    branchPoints.push(node);
     track(ord);
-    samples.push({ x, y, z, ord, hf });
+    samples.push({ x, y, z, ord, hf, node });
   }
-  candidates.push({ x: snap(x), y: snap(y), z: snap(z), ord: trunkLen, kind: "tip" });
+  candidates.push({ x, y, z, ord: trunkLen, kind: "tip", node });
 
   const ctx = { branchPoints, candidates, params, track, bendScale };
   const span = 0.97 - params.crownStart;
@@ -208,15 +164,17 @@ function generateExcurrent({ width, height, seed, bendScale, params }) {
       const az = azOff + (b / perWhorl) * TAU + (rng() - 0.5) * params.jitter;
       let d = tilt({ x: 0, y: -1, z: 0 }, params.lateralBend * (0.9 + rng() * 0.2), az);
       d = blendDir(d, params.gravity, params.lateralDroop);
-      growSpray(rng, ctx, s.x, s.y, s.z, d, len * bendScale * 0.6 + len * 0.4, params.sprayDepth, s.ord, branchW);
+      growSpray(rng, ctx, s.x, s.y, s.z, d, len, params.sprayDepth, s.ord, branchW, s.node);
     }
   }
 
-  // Conifer silhouettes vary a lot in height and droop, so normalize each one
+  // Silhouettes vary a lot in height and droop, so normalize each one
   // into a consistent on-screen frame instead of hand-tuning every preset.
   const framed = fitToFrame(branchPoints, candidates, width, height);
 
+  // Root first, so a parent always comes before its children.
   branchPoints.sort((a, b) => a.ord - b.ord);
+  branchPoints.forEach((p, i) => (p.index = i));
   shuffle(candidates, rng);
   return { branchPoints, candidates, baseX: framed.baseX, baseY: framed.baseY, maxOrd };
 }
@@ -242,10 +200,10 @@ function fitToFrame(branchPoints, candidates, width, height) {
   const tx = width / 2;
 
   const apply = (p) => {
-    p.x = snap(tx + (p.x - cx) * scale);
-    p.y = snap(targetTop + (p.y - minY) * scale);
-    p.z = snap((p.z || 0) * scale);
-    if (p.w) p.w = Math.max(PIXEL, Math.round((p.w * scale) / PIXEL) * PIXEL);
+    p.x = tx + (p.x - cx) * scale;
+    p.y = targetTop + (p.y - minY) * scale;
+    p.z = (p.z || 0) * scale;
+    if (p.w) p.w = Math.max(PIXEL, p.w * scale);
   };
   for (const p of branchPoints) apply(p);
   for (const c of candidates) apply(c);
@@ -254,14 +212,16 @@ function fitToFrame(branchPoints, candidates, width, height) {
 }
 
 // A lateral branch and its drooping (or upswept) sub-sprays of foliage.
-function growSpray(rng, ctx, x, y, z, dir, len, depth, attachOrd, width) {
-  const { branchPoints, candidates, params, track } = ctx;
+function growSpray(rng, ctx, x, y, z, dir, len, depth, attachOrd, width, node) {
+  const { branchPoints, candidates, params, track, bendScale } = ctx;
+  // Bend stretches each step without changing the step count, so the random
+  // sequence (and every particle's place on the tree) survives a bend change.
   const segs = Math.max(3, Math.floor(len / 3));
   let cx = x;
   let cy = y;
   let cz = z;
   let cd = dir;
-  const step = len / segs;
+  const step = (len * (bendScale * 0.6 + 0.4)) / segs;
   for (let i = 1; i <= segs; i++) {
     cd = blendDir(cd, params.gravity, 0.03 * params.droopT * 4);
     cd = tilt(cd, 0.05 * (rng() - 0.5), rng() * TAU);
@@ -269,10 +229,11 @@ function growSpray(rng, ctx, x, y, z, dir, len, depth, attachOrd, width) {
     cy += cd.y * step;
     cz += cd.z * step;
     const ord = attachOrd + (i / segs) * len;
-    branchPoints.push({ x: snap(cx), y: snap(cy), z: snap(cz), ord, depth, w: Math.max(PIXEL, width) });
+    node = { x: cx, y: cy, z: cz, ord, depth, w: Math.max(PIXEL, width), parent: node };
+    branchPoints.push(node);
     track(ord);
     if (rng() < 0.6) {
-      candidates.push({ x: snap(cx), y: snap(cy), z: snap(cz), ord, kind: "branch" });
+      candidates.push({ x: cx, y: cy, z: cz, ord, kind: "branch", node });
     }
   }
 
@@ -283,33 +244,34 @@ function growSpray(rng, ctx, x, y, z, dir, len, depth, attachOrd, width) {
       const az = azBase + (s / n) * TAU + (rng() - 0.5) * 0.8;
       let childDir = tilt(cd, 0.5 + rng() * 0.4, az);
       childDir = blendDir(childDir, params.gravity, params.droopT);
-      growSpray(rng, ctx, cx, cy, cz, childDir, len * (0.6 + rng() * 0.12), depth - 1, attachOrd + len, width * 0.62);
+      growSpray(rng, ctx, cx, cy, cz, childDir, len * (0.6 + rng() * 0.12), depth - 1, attachOrd + len, width * 0.62, node);
     }
   } else {
-    candidates.push({ x: snap(cx), y: snap(cy), z: snap(cz), ord: attachOrd + len, kind: "tip" });
+    candidates.push({ x: cx, y: cy, z: cz, ord: attachOrd + len, kind: "tip", node });
   }
 }
 
 // --- Broadleaf: spreading decurrent crown ---------------------------------
 
-function generateDecurrent({ width, height, seed, bendScale }) {
+function generateDecurrent({ width, height, seed, bendScale, params }) {
+  const { trunk = 0.22, spread = 1, lift = 0, droop = 0, trail = 1, wind = 0 } = params;
   const branchPoints = [];
   const candidates = [];
   const rng = mulberry32(seed);
 
   const baseX = width / 2;
   const baseY = height * 0.92;
-  const trunkLen = height * 0.22;
+  const trunkLen = height * trunk;
   const trunkWidth = Math.max(12, Math.round(height * 0.02));
 
   let maxOrd = 0;
 
-  function recurse(x, y, z, dx, dy, dz, len, depth, cumLen, branchWidth) {
+  function recurse(x, y, z, dx, dy, dz, len, depth, cumLen, branchWidth, node) {
     if (depth <= 0 || len < 3) {
-      const px = snap(x);
-      const py = snap(y);
-      const pz = snap(z);
-      candidates.push({ x: px, y: py, z: pz, ord: cumLen, kind: "tip" });
+      const px = x;
+      const py = y;
+      const pz = z;
+      candidates.push({ x: px, y: py, z: pz, ord: cumLen, kind: "tip", node });
       if (cumLen > maxOrd) maxOrd = cumLen;
       return;
     }
@@ -330,22 +292,32 @@ function generateDecurrent({ width, height, seed, bendScale }) {
       cdx = tilted.x;
       cdy = tilted.y;
       cdz = tilted.z;
+      if (lift || wind || (droop && depth <= 4)) {
+        const pull = depth <= 4 ? droop : 0;
+        cdx += wind * (depth === 8 ? 0.35 : 1);
+        cdy += pull - lift;
+        const norm = Math.hypot(cdx, cdy, cdz) || 1;
+        cdx /= norm;
+        cdy /= norm;
+        cdz /= norm;
+      }
       const step = len / segs;
       cx += cdx * step;
       cy += cdy * step;
       cz += cdz * step;
 
-      const px = snap(cx);
-      const py = snap(cy);
-      const pz = snap(cz);
+      const px = cx;
+      const py = cy;
+      const pz = cz;
       const ord = cumLen + (i / segs) * len;
       const taper = 1 - 0.18 * (i / segs);
-      const w = Math.max(PIXEL, Math.round((branchWidth * taper) / PIXEL) * PIXEL);
-      branchPoints.push({ x: px, y: py, z: pz, ord, depth, w });
+      const w = Math.max(PIXEL, branchWidth * taper);
+      node = { x: px, y: py, z: pz, ord, depth, w, parent: node };
+      branchPoints.push(node);
       if (ord > maxOrd) maxOrd = ord;
 
       if (depth <= 4 && rng() < 0.32) {
-        candidates.push({ x: px, y: py, z: pz, ord, kind: "branch" });
+        candidates.push({ x: px, y: py, z: pz, ord, kind: "branch", node });
       }
     }
 
@@ -379,24 +351,39 @@ function generateDecurrent({ width, height, seed, bendScale }) {
     for (let s = 0; s < splits; s++) {
       const evenAz = (s / splits) * Math.PI * 2;
       const childAz = azBase + evenAz + (rng() - 0.5) * randomizeAz * Math.PI;
-      const childBend = bend * bendScale * (0.85 + rng() * 0.3);
+      const childBend = bend * spread * bendScale * (0.85 + rng() * 0.3);
       const childDir = tiltDirection(cdx, cdy, cdz, childBend, childAz);
-      const childLen = len * (lengthBase + rng() * 0.14);
+      const childLen = len * (lengthBase + rng() * 0.14) * (depth === 5 ? trail : 1);
       const childWidth = branchWidth * (0.62 + rng() * 0.1);
-      recurse(cx, cy, cz, childDir.x, childDir.y, childDir.z, childLen, depth - 1, cumLen + len, childWidth);
+      recurse(cx, cy, cz, childDir.x, childDir.y, childDir.z, childLen, depth - 1, cumLen + len, childWidth, node);
     }
 
     if (depth >= 4 && rng() < 0.18) {
       const az = rng() * Math.PI * 2;
       const childDir = tiltDirection(cdx, cdy, cdz, (0.4 + rng() * 0.2) * bendScale, az);
       const childLen = len * 0.55;
-      recurse(cx, cy, cz, childDir.x, childDir.y, childDir.z, childLen, depth - 2, cumLen + len * 0.5, branchWidth * 0.5);
+      recurse(cx, cy, cz, childDir.x, childDir.y, childDir.z, childLen, depth - 2, cumLen + len, branchWidth * 0.5, node);
     }
   }
 
-  recurse(baseX, baseY, 0, 0, -1, 0, trunkLen, 8, 0, trunkWidth);
+  recurse(baseX, baseY, 0, 0, -1, 0, trunkLen, 8, 0, trunkWidth, null);
 
+  // Variants differ in height, so scale each from its foot to fill the frame.
+  if (params !== FORMS.broadleaf) {
+    let top = baseY;
+    for (const p of branchPoints) top = Math.min(top, p.y);
+    const scale = Math.min(1.5, (baseY - height * 0.12) / (baseY - top));
+    for (const p of [...branchPoints, ...candidates]) {
+      p.x = baseX + (p.x - baseX) * scale;
+      p.y = Math.min(baseY - 6, baseY + (p.y - baseY) * scale);
+      p.z *= scale;
+      if (p.w) p.w = Math.max(PIXEL, p.w * scale);
+    }
+  }
+
+  // Root first, so a parent always comes before its children.
   branchPoints.sort((a, b) => a.ord - b.ord);
+  branchPoints.forEach((p, i) => (p.index = i));
   shuffle(candidates, rng);
 
   return { branchPoints, candidates, baseX, baseY, maxOrd };
@@ -410,5 +397,3 @@ function shuffle(arr, rng) {
     arr[j] = tmp;
   }
 }
-
-export { PIXEL };
