@@ -30,6 +30,11 @@ body {
   font-weight: 500;
   font-size: 14px;
   overflow: hidden;
+  touch-action: pan-x pan-y; /* no page zoom from pinching the controls */
+}
+
+body {
+  transform-origin: 0 0; /* see fitToVisible() in main.js */
 }
 
 [hidden] {
@@ -225,13 +230,17 @@ body.hud-hidden #hud {
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 32px;
+  justify-content: center;
+  gap: clamp(16px, 3vw, 32px);
+  width: calc(100% - 48px);
+  max-width: 800px;
   pointer-events: auto;
 }
 
 .slider {
   display: block;
-  width: 176px;
+  flex: 0 1 176px;
+  min-width: 0;
 }
 
 .slider-label {
@@ -468,7 +477,8 @@ body.hud-hidden #hud-toggle .icon-eye-off {
   height: 180px;
 }
 
-@media (max-width: 760px) {
+/* Phones and narrow windows. Keep in step with isCompact() in main.js. */
+@media (max-width: 560px), (max-width: 760px) and (min-height: 501px) {
   #hud::before {
     height: 288px;
   }
@@ -510,6 +520,7 @@ body.hud-hidden #hud-toggle .icon-eye-off {
     left: 16px;
     right: 16px;
     bottom: max(16px, env(safe-area-inset-bottom));
+    width: auto;
     transform: none;
     flex-wrap: wrap;
     gap: 8px 24px;
@@ -535,6 +546,51 @@ body.hud-hidden #hud-toggle .icon-eye-off {
     display: grid;
     grid-template-columns: auto auto;
     gap: 8px 24px;
+  }
+}
+
+/* Short, wide windows such as a phone on its side: everything hugs the top and
+   bottom edges so the tree keeps the middle. */
+@media (max-height: 500px) and (min-width: 561px) {
+  #hud::before {
+    height: 112px;
+  }
+  #place {
+    top: 12px;
+    left: 16px;
+  }
+  #status {
+    font-size: 16px;
+  }
+  #date {
+    margin-top: 0;
+  }
+  #boroughs {
+    margin-top: 4px;
+  }
+  #boroughs label {
+    min-height: 28px;
+  }
+  #seasons {
+    top: 8px;
+    right: 64px;
+  }
+  #seasons label {
+    padding: 0 clamp(8px, 1.6vw, 14px);
+  }
+  #hud-toggle {
+    top: 8px;
+    right: 16px;
+  }
+  #dock {
+    bottom: 8px;
+    width: calc(100% - 32px);
+  }
+  .actions button {
+    padding: 0 clamp(8px, 1.6vw, 16px);
+  }
+  #toast {
+    bottom: 76px;
   }
 }
 

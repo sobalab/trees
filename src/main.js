@@ -18,7 +18,9 @@ const reseedBtn = $("reseed");
 const hudToggleBtn = $("hud-toggle");
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const isCompact = () => window.innerWidth <= 760;
+// Same query as the narrow layout in style.css.
+const compactQuery = window.matchMedia("(max-width: 560px), (max-width: 760px) and (min-height: 501px)");
+const isCompact = () => compactQuery.matches;
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const BEND_MIN = 0.25;
@@ -36,7 +38,7 @@ const firstSeason = seasonFor(new Date());
 
 let scene;
 try {
-  scene = createScene(canvas, { compact: isCompact(), calm, season: firstSeason, december: isFestive(new Date()) });
+  scene = createScene(canvas, { compact: isCompact() || window.innerHeight <= 500, calm, season: firstSeason, december: isFestive(new Date()) });
 } catch (err) {
   console.error(err);
   loadingEl.querySelector(".loading-title").textContent = "This scene needs WebGL";
@@ -231,6 +233,21 @@ const drawBend = createSlider(bendEl, {
 // --- Pointer: drag pans, tap scatters, hold gathers, two fingers zoom/rotate ----
 
 const pointers = new Map();
+// If the browser magnifies the page (pinch zoom), shrink it back to fit what is
+// visible, so no control ends up past the edge of the window.
+const vv = window.visualViewport;
+const magnified = () => vv && vv.scale > 1.001;
+const screenX = (e) => (magnified() ? (e.clientX - vv.offsetLeft) * vv.scale : e.clientX);
+const screenY = (e) => (magnified() ? (e.clientY - vv.offsetTop) * vv.scale : e.clientY);
+function fitToVisible() {
+  document.body.style.transform = magnified()
+    ? `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / vv.scale})`
+    : "";
+}
+vv?.addEventListener("resize", fitToVisible);
+vv?.addEventListener("scroll", fitToVisible);
+fitToVisible();
+
 let gesture = null; // { x, y, t, moved, lastMove, held } for the first pointer
 let pinch = null;
 let holdTimer = 0;
@@ -321,7 +338,8 @@ function placeTooltip() {
   const preferLeft = orb.sx < window.innerWidth / 2 + camera.panX;
   const left = (preferLeft && toLeft >= 8) || !fitsRight ? toLeft : toRight;
   // Stay clear of the place name and borough list.
-  const place = $("place").getBoundingClientRect();
+  const placeEl = $("place"); // offsets, since rects change when the page is magnified
+  const place = { right: placeEl.offsetLeft + placeEl.offsetWidth, bottom: placeEl.offsetTop + placeEl.offsetHeight };
   const under = left < place.right && !document.body.classList.contains("hud-hidden") ? place.bottom + 8 : 8;
   const top = clamp(orb.sy - h / 2, under, Math.max(under, window.innerHeight - h - 8));
   tooltipEl.style.transform = `translate(${Math.max(8, left)}px, ${top}px)`;
@@ -340,13 +358,13 @@ function measurePinch() {
 canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  pointers.set(e.pointerId, { x: screenX(e), y: screenY(e) });
   stopMomentum();
   lastInput = performance.now();
   const p = scene.pointer;
   if (pointers.size === 1) {
-    gesture = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, held: false, lastMove: 0 };
-    Object.assign(p, { x: e.clientX, y: e.clientY, on: true });
+    gesture = { x: screenX(e), y: screenY(e), t: performance.now(), moved: false, held: false, lastMove: 0 };
+    Object.assign(p, { x: screenX(e), y: screenY(e), on: true });
     holdTimer = setTimeout(() => {
       gesture.held = true;
       p.gathering = true;
@@ -367,10 +385,10 @@ canvas.addEventListener("pointermove", (e) => {
   if (!prev) {
     if (e.pointerType !== "mouse") return;
     if (p.on) {
-      p.vx = clamp(p.vx + (e.clientX - p.x) * 0.4, -40, 40);
-      p.vy = clamp(p.vy + (e.clientY - p.y) * 0.4, -40, 40);
+      p.vx = clamp(p.vx + (screenX(e) - p.x) * 0.4, -40, 40);
+      p.vy = clamp(p.vy + (screenY(e) - p.y) * 0.4, -40, 40);
     }
-    Object.assign(p, { x: e.clientX, y: e.clientY, on: true });
+    Object.assign(p, { x: screenX(e), y: screenY(e), on: true });
     const petting = scene.pet(p.x, p.y);
     canvas.classList.toggle("on-wisp", petting);
     const orb = petting ? null : scene.pick(p.x, p.y);
@@ -387,10 +405,10 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
 
-  const dx = e.clientX - prev.x;
-  const dy = e.clientY - prev.y;
-  prev.x = e.clientX;
-  prev.y = e.clientY;
+  const dx = screenX(e) - prev.x;
+  const dy = screenY(e) - prev.y;
+  prev.x = screenX(e);
+  prev.y = screenY(e);
 
   if (pointers.size >= 2) {
     const next = measurePinch();
@@ -406,11 +424,11 @@ canvas.addEventListener("pointermove", (e) => {
   }
   if (!gesture) return;
 
-  p.x = e.clientX;
-  p.y = e.clientY;
+  p.x = screenX(e);
+  p.y = screenY(e);
   if (gesture.held) return;
   if (!gesture.moved) {
-    if (Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < TAP_SLOP) return;
+    if (Math.hypot(screenX(e) - gesture.x, screenY(e) - gesture.y) < TAP_SLOP) return;
     gesture.moved = true;
     clearTimeout(holdTimer);
     scene.pet(-1e4, -1e4);
@@ -459,7 +477,7 @@ function release(e) {
   gesture = null;
   pinch = pointers.size >= 2 ? measurePinch() : null;
   if (e.pointerType !== "mouse") p.on = false;
-  else Object.assign(p, { x: e.clientX, y: e.clientY, on: true });
+  else Object.assign(p, { x: screenX(e), y: screenY(e), on: true });
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
@@ -485,6 +503,32 @@ canvas.addEventListener(
   },
   { passive: false }
 );
+
+// A pinch anywhere zooms the tree, never the page. Trackpads send it as a
+// ctrl + wheel event, except in Safari, which has its own gesture events.
+window.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.defaultPrevented || !e.ctrlKey) return;
+    e.preventDefault();
+    zoomBy(Math.exp(-e.deltaY * 0.012));
+  },
+  { passive: false }
+);
+let pinchScale = 1;
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  window.addEventListener(
+    type,
+    (e) => {
+      e.preventDefault();
+      if (type === "gesturestart") pinchScale = 1;
+      // Touchscreens also send pointer events, which already handle the pinch.
+      if (!pointers.size) zoomBy(e.scale / pinchScale);
+      pinchScale = e.scale;
+    },
+    { passive: false }
+  );
+}
 
 // --- Intro ------------------------------------------------------------------------
 

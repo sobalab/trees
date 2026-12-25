@@ -596,12 +596,15 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
         l * (rust ? S.litterColor[0] : S.ground[0] + lit * S.groundLit[0]),
         l * (rust ? S.litterColor[1] : S.ground[1] + lit * S.groundLit[1]),
         l * (rust ? S.litterColor[2] : S.ground[2] + lit * S.groundLit[2]),
-        Math.min(1, (1 - g.rad) * 1.6) * groundIn * (big ? 0.3 : 0.85), big ? 1 : 0.6, MOTE
+        Math.min(1, (1 - g.rad) * 1.6) * groundIn * (big ? 0.12 : 0.9), big ? 1 : 0.5, MOTE
       );
     }
 
     // Undergrowth brightens as the pointer comes near.
     const sprouting = startTime ? clamp((now - startTime - 900) / 2200, 0, 1) : 0;
+    const solid = []; // ranges of sprites that hide what is behind them
+    const plantsFrom = n;
+    plants.sort((a, b) => a.rad * Math.sin(a.a + cam.rotY) - b.rad * Math.sin(b.a + cam.rotY)); // far to near
     for (const p of plants) {
       const ux = Math.cos(p.a) * p.rad;
       const uz = Math.sin(p.a) * p.rad;
@@ -743,6 +746,8 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       );
     }
 
+    solid.push([plantsFrom, n]);
+
     // Background trees, waking one after another as the view pulls back.
     const back = clamp((0.94 - pulled) / 0.42, 0, 1);
     if (back > 0.01 && startTime) {
@@ -759,7 +764,9 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       const s = gs * t.scale;
       // Mist swallows distant trees; ones swinging in front of the view thin out.
       const near = clamp((gs / cam.zoom - 0.25) / 0.75, 0, 1);
-      const clear = clamp((1.25 - gs / cam.zoom) * 2.5, 0, 1);
+      // They stay faint, and fainter still behind the main tree's crown.
+      const aside = clamp(Math.abs(gX - bx - cam.panX) / (W * 0.55 * cam.zoom) - 0.35, 0, 1);
+      const clear = clamp((1.25 - gs / cam.zoom) * 2.5, 0, 1) * (0.16 + aside * 0.3) * (1 - hush * 0.6);
       if (!clear || gX < -W * 0.4 || gX > W * 1.4) continue;
       const tx = gX;
       const ty = gY;
@@ -854,10 +861,10 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       // Stirred motes catch the light; depth pushes others out of focus.
       const heat = Math.min(1, (Math.abs(T.vx[i]) + Math.abs(T.vy[i])) * 0.07 + lamp * 0.3 + sig);
       const depth = clamp(z2 / 420, -1, 1);
-      const blur = Math.abs(depth) * 0.9;
+      const blur = Math.abs(depth) * 0.35;
       const size = (T.size[i] + blur) * clamp(s, 0.55, 5) + (T.dust[i] === 2 ? 0 : heat) + (T.dust[i] === 2 ? 0 : sig * (0.5 + T.shade[i] * T.shade[i] * 3));
       const alpha =
-        (T.dust[i] === 1 ? 0.5 : T.dust[i] ? 0.2 : 0.8 + depth * 0.15) * Math.min(1, born * 1.5) * (1 - blur * 0.35) + heat * (T.dust[i] === 2 ? 0.08 : 0.3);
+        (T.dust[i] === 1 ? 0.5 : T.dust[i] ? 0.07 : 0.86 + depth * 0.15) * Math.min(1, born * 1.5) * (1 - blur * 0.35) + heat * (T.dust[i] === 2 ? 0.04 : 0.3);
       // Snow settles along the upper side of each limb.
       const snow = S.snow * (1 - cheer * 0.45) * (T.jy[i] < -0.05 ? 0.85 : 0.15);
       const r0 = T.r[i] * S.bark[0] * (1 - snow) + 0.78 * snow;
@@ -873,6 +880,7 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
     }
 
     // Orbs: one per real street tree.
+    const orbsFrom = n;
     for (const orb of orbs) {
       orb.shown = false;
       const born = Math.min((front - orb.ord) / FRONT, (now - orb.birth) / 700);
@@ -955,6 +963,8 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       }
     }
 
+    solid.push([orbsFrom, n]);
+
     // December trimmings, lit in order from the trunk outward.
     const solids = [];
     const dressed = december && season === SEASONS.winter && grown >= 1;
@@ -982,7 +992,7 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
         } else if (d.type === "bulb") {
           // A slow shimmer runs along each string.
           const beat = 0.74 + 0.26 * Math.sin(now * 0.0016 - d.order * 0.45 + d.phase * 0.25) * breeze;
-          put(x, y, 34 * clamp(s, 0.3, 3) * (0.8 + beat * 0.25), r, g, b, on * beat * quiet, -1, ORB);
+          put(x, y, 30 * clamp(s, 0.3, 3) * (0.8 + beat * 0.25), r, g, b, on * beat * quiet, -1, ORB);
         } else if (d.type === "star") {
           const beat = 1 + 0.05 * Math.sin(now * 0.0014) * breeze;
           const size = 104 * s * on;
@@ -1011,7 +1021,7 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
     const solidFrom = n;
     solids.sort((a, b) => a[0] - b[0]); // far to near, since they cover each other
     for (const [, ...o] of solids) put(...o);
-    const solidTo = n;
+    solid.push([solidFrom, n]);
 
     // Free-floating dust between viewer and tree, mostly out of focus.
     for (const d of dust) {
@@ -1032,7 +1042,7 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       d.ox += d.vx * dt;
       d.oy += d.vy * dt;
       const near = clamp(z2 / 600, 0, 1);
-      put(x + d.ox, y + d.oy, d.size * Math.min(s, 3) * (1 + near * 5), 0.72, 0.86, 0.6, 0.4 - near * 0.31, 1, MOTE);
+      put(x + d.ox, y + d.oy, d.size * Math.min(s, 3) * (1 + near * 5), 0.72, 0.86, 0.6, 0.26 - near * 0.22, 1, MOTE);
     }
 
     const swapping = weather !== season.weather;
@@ -1085,7 +1095,7 @@ export function createScene(canvas, { compact, calm, season: firstSeason, decemb
       put(p.x, p.y, p.size * 4, p.color[0], p.color[1], p.color[2], Math.min(1, age * 2.5) * 0.85 * (1 - hush * 0.92), p.phase + p.life * 0.03, p.kind);
     }
 
-    gfx.draw(n, { time: calm ? 0 : now, lookX: -cam.rotY * 0.55, lookY: 0, tint, glowX: bx + cam.panX, glowY: by + cam.panY - 60 * cam.zoom, sky: S.sky, pool: S.pool, heat: S.heat, solidFrom, solidTo });
+    gfx.draw(n, { time: calm ? 0 : now, lookX: -cam.rotY * 0.55, lookY: 0, tint, glowX: bx + cam.panX, glowY: by + cam.panY - 60 * cam.zoom, sky: S.sky, pool: S.pool, heat: S.heat, solid });
     return grown >= 1;
   }
 
